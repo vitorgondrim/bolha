@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "echo 'No build step required'",
-    "start": "cross-env NODE_ENV=production node src/server.js",
+    "start": "node src/server.js",
     "dev": "cross-env NODE_ENV=development nodemon src/server.js",
     "migrate:bubbles": "node scripts/migrateBubbleSchema.js",
     "migrate:topic-vectors": "node scripts/migrateTopicVectors.js",
