@@ -65,8 +65,6 @@ export default function OxygenRing({
   show = true,
 }) {
   // 🔥 Remove completamente do DOM quando show=false — zero espaço residual
-  if (!show) return null;
-
   const percentage = useMemo(() => {
     if (maxOxygen <= 0) return 0;
     return Math.max(0, Math.min(100, Math.round((oxygenLevel / maxOxygen) * 100)));
@@ -81,8 +79,13 @@ export default function OxygenRing({
   // Estado crítico: < 15%
   const isCritical = percentage <= 15;
 
+  // Keep hook order stable when the component is hidden.
+  if (!show) return null;
+
   return (
     <div
+      role="img"
+      aria-label={showPercentage ? `Oxigênio: ${percentage}%` : 'Indicador de oxigênio'}
       className="inline-flex items-center justify-center shrink-0"
       style={{
         width: size,

@@ -22,6 +22,7 @@ const BubbleTextOverlay = memo(function BubbleTextOverlay({
   soprosCount = 0,
   textStyle = {},
   hasLeaked = false,
+  animateLeakIndicator = true,
 }) {
   return (
     <div
@@ -50,7 +51,7 @@ const BubbleTextOverlay = memo(function BubbleTextOverlay({
 
       {/* ─── INDICADOR DE VAZAMENTO (bolha viral) ─── */}
       {hasLeaked && (
-        <div className="absolute -top-1 -right-1 z-20 w-2.5 h-2.5 rounded-full bg-lime-400 animate-ping opacity-75" />
+        <div className={`absolute -top-1 -right-1 z-20 w-2.5 h-2.5 rounded-full bg-lime-400 opacity-75 ${animateLeakIndicator ? 'animate-ping' : ''}`} />
       )}
     </div>
   );

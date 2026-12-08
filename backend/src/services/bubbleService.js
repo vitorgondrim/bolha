@@ -8,23 +8,84 @@
 const Bubble = require('../models/Bubble');
 const Wallet = require('../models/Wallet');
 const logger = require('../utils/logger');
+const {
+  MAX_REMAINING_LIFETIME_MS,
+  withActiveCycle,
+} = require('../utils/bubbleLifecycle');
 
 // ============================================================
 // CONSTANTES DO ECOSSISTEMA
 // ============================================================
 const OXYGEN = {
   MAX_DEFAULT: 100,
-  DECAY_RATE_DEFAULT: 4.1667,   // 100 / 24h = ~4.17 O₂/hora
+  DECAY_RATE_DEFAULT: 2.0833333333, // 100 O₂ representam 48 horas restantes
+  INITIAL_LIFETIME_HOURS: 24,
   CRITICAL_THRESHOLD: 0.15,     // 15% — zona crítica
   PROMOTION_BONUS: 20,          // O₂ ganho ao ser promovida de filha a mãe
   PROMOTION_MIN_RATIO: 0.30,    // Mínimo 30% de O₂ para ser promovida
+  SOPRO_LIFETIME_MINUTES: 15,
   INJECTION: {
-    LIKE: 8,       // ~2 horas de vida
-    COMMENT: 12,   // ~3 horas de vida
-    SOPRO: 40,     // ~10 horas de vida
-    PROMOTION: 20, // ~5 horas de vida (bônus)
+    LIKE: 0.0173611111, // 30 segundos de vida
+    COMMENT: 0.0347222222, // 1 minuto de vida
+    SOPRO: 0.5208333333, // 15 minutos de vida
+    PROMOTION: 20, // ~9h36 de vida (bônus)
   },
   MAX_DEPTH: 5,                  // Profundidade máxima da árvore
+};
+
+// ============================================================
+// HELPERS DE SINCRONIZAÇÃO ENTRE oxygenLevel E expiresAt
+// Fonte da verdade: expiresAt. O oxigênio representa o tempo restante em até 48h.
+// ============================================================
+
+/**
+ * Recalcula expiresAt a partir do oxygenLevel atual.
+ * Deve ser chamado sempre que o oxigênio for alterado.
+ * @param {Object} bubble - documento da bolha (mongoose ou POJO)
+ */
+const syncExpiresAtFromOxygen = (bubble) => {
+  const now = new Date();
+  const maxOxygen = bubble.maxOxygen || OXYGEN.MAX_DEFAULT;
+  const maxHours = MAX_REMAINING_LIFETIME_MS / (60 * 60 * 1000);
+  const decayRate = maxOxygen / maxHours;
+  bubble.oxygenDecayRate = decayRate;
+  const oxygen = Math.max(0, Math.min(bubble.oxygenLevel ?? 0, maxOxygen));
+
+  if (oxygen > 0) {
+    const hoursRemaining = oxygen / decayRate;
+    bubble.expiresAt = new Date(Math.min(
+      now.getTime() + hoursRemaining * 60 * 60 * 1000,
+      now.getTime() + MAX_REMAINING_LIFETIME_MS,
+    ));
+    bubble.oxygenLevel = Math.min(oxygen, Math.max(0, (bubble.expiresAt.getTime() - now.getTime()) / (60 * 60 * 1000) * decayRate));
+  } else {
+    bubble.expiresAt = now;
+  }
+  return bubble;
+};
+
+/**
+ * Recalcula oxygenLevel a partir do expiresAt atual.
+ * Deve ser chamado sempre que expiresAt for alterado diretamente (controllers).
+ * @param {Object} bubble - documento da bolha (mongoose ou POJO)
+ */
+const syncOxygenFromExpiresAt = (bubble) => {
+  const now = new Date();
+  const maxOxygen = bubble.maxOxygen || OXYGEN.MAX_DEFAULT;
+  const maxHours = MAX_REMAINING_LIFETIME_MS / (60 * 60 * 1000);
+  const decayRate = maxOxygen / maxHours;
+  bubble.oxygenDecayRate = decayRate;
+  const maxExpiry = new Date(now.getTime() + MAX_REMAINING_LIFETIME_MS);
+  if (bubble.expiresAt && new Date(bubble.expiresAt) > maxExpiry) bubble.expiresAt = maxExpiry;
+
+  if (bubble.expiresAt && new Date(bubble.expiresAt).getTime() > now.getTime()) {
+    const hoursRemaining = (new Date(bubble.expiresAt).getTime() - now.getTime()) / (1000 * 60 * 60);
+    bubble.oxygenLevel = Math.max(0, Math.min(hoursRemaining * decayRate, maxOxygen));
+  } else {
+    bubble.oxygenLevel = 0;
+    bubble.expiresAt = now;
+  }
+  return bubble;
 };
 
 // ============================================================
@@ -43,40 +104,27 @@ const OXYGEN = {
  * @returns {Object} bubble atualizado com oxygenLevel recalculado
  */
 const calculateVitality = async (bubble, save = true) => {
-  const now = Date.now();
-  const lastCheck = bubble.lastOxygenDecayCheck
-    ? new Date(bubble.lastOxygenDecayCheck).getTime()
-    : now;
-
-  // Só recalcula se houve passagem de tempo significativa (>1s)
-  const elapsedMs = now - lastCheck;
-  if (elapsedMs < 1000) return bubble;
-
-  const elapsedHours = elapsedMs / (1000 * 60 * 60);
-  const decayRate = bubble.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT;
-  const decayAmount = elapsedHours * decayRate;
-
-  const previousOxygen = bubble.oxygenLevel ?? OXYGEN.MAX_DEFAULT;
-  const newOxygen = Math.max(0, previousOxygen - decayAmount);
-
-  bubble.oxygenLevel = newOxygen;
-  bubble.lastOxygenDecayCheck = new Date();
-
-  // Sincroniza expiresAt como campo derivado (compatibilidade com queries existentes)
+  const now = new Date();
   const maxOxygen = bubble.maxOxygen || OXYGEN.MAX_DEFAULT;
-  if (newOxygen > 0) {
-    const hoursRemaining = newOxygen / decayRate;
-    bubble.expiresAt = new Date(Date.now() + hoursRemaining * 60 * 60 * 1000);
-  } else {
-    bubble.expiresAt = new Date(); // Já expirou
-  }
+  const maxHours = MAX_REMAINING_LIFETIME_MS / (60 * 60 * 1000);
+  const decayRate = maxOxygen / maxHours;
+  const maxExpiry = new Date(now.getTime() + MAX_REMAINING_LIFETIME_MS);
+  const currentExpiry = bubble.expiresAt ? new Date(bubble.expiresAt) : now;
+
+  bubble.expiresAt = currentExpiry > maxExpiry ? maxExpiry : currentExpiry;
+  bubble.oxygenDecayRate = decayRate;
+  bubble.oxygenLevel = bubble.expiresAt > now
+    ? Math.max(0, Math.min(maxOxygen, ((bubble.expiresAt.getTime() - now.getTime()) / (60 * 60 * 1000)) * decayRate))
+    : 0;
+  bubble.lastOxygenDecayCheck = now;
 
   if (save && bubble._id) {
     await Bubble.findByIdAndUpdate(bubble._id, {
       $set: {
-        oxygenLevel: newOxygen,
-        lastOxygenDecayCheck: bubble.lastOxygenDecayCheck,
+        oxygenLevel: bubble.oxygenLevel,
+        lastOxygenDecayCheck: now,
         expiresAt: bubble.expiresAt,
+        oxygenDecayRate: decayRate,
       }
     });
   }
@@ -116,6 +164,37 @@ const injectOxygen = async ({
     return null;
   }
 
+  if (source === 'sopro') {
+    const ownBubble = await Bubble.exists({ _id: bubbleId, author: userId });
+    if (ownBubble) {
+      const error = new Error('Você não pode usar sopro na sua própria bolha.');
+      error.code = 'SELF_SOPRO';
+      throw error;
+    }
+  }
+
+  let walletDebited = false;
+  let bubbleUpdated = false;
+  let refundAttempted = false;
+
+  const refundWalletDebit = async () => {
+    if (!walletDebited || refundAttempted) return;
+    refundAttempted = true;
+
+    const refundedWallet = await Wallet.atomicRefund(userId, 1, {
+      description: `Estorno de sopro na bolha ${bubbleId}`,
+      referenceId: bubbleId,
+      referenceModel: 'Bubble',
+      metadata: { source },
+    });
+
+    if (!refundedWallet) {
+      throw new Error(`Não foi possível estornar o débito da wallet para a bolha ${bubbleId}`);
+    }
+
+    walletDebited = false;
+  };
+
   try {
     // ============================================================
     // FASE 1: DÉBITO ATÔMICO DA WALLET (se aplicável)
@@ -129,60 +208,120 @@ const injectOxygen = async ({
       });
 
       if (!wallet) {
-        logger.warn('Saldo insuficiente na wallet para sopro:', { userId, bubbleId });
-        return null; // ← Retorna null em vez de exceção para ser tratado pelo controller
+        const error = new Error('Saldo insuficiente na carteira');
+        error.code = 'INSUFFICIENT_WALLET_BALANCE';
+        throw error;
       }
+      walletDebited = true;
 
       // Aplica multiplicador VIP se solicitado
       if (applyVipMultiplier && wallet.oxygenMultiplier) {
-        amount = Math.round(amount * wallet.oxygenMultiplier);
+        amount = Number((amount * wallet.oxygenMultiplier).toFixed(4));
         logger.debug(`Multiplicador VIP aplicado: ${wallet.oxygenMultiplier}x -> amount=${amount}`);
       }
     }
 
     // ============================================================
-    // FASE 2: APLICA DECAIMENTO PENDENTE + INJEÇÃO ATÔMICA
+    // FASE 2: DECAIMENTO, INJEÇÃO E VALIDADE EM UMA ÚNICA OPERAÇÃO
     // ============================================================
-
-    // Monta o objeto de update
-    const updateOps = {
-      $set: {
-        lastOxygenDecayCheck: new Date(),
-      },
-      $inc: {
-        oxygenLevel: amount,
-      },
-      $push: {
-        oxygenInjections: {
-          source: deductFromWallet ? 'sopro' : source,
-          amount,
-          byUser: userId,
-          at: new Date(),
-          metadata: deductFromWallet ? { deductedFromWallet: true, vipMultiplierApplied: applyVipMultiplier } : {},
-        },
-      },
+    const now = new Date();
+    const maxOxygenExpression = { $ifNull: ['$maxOxygen', OXYGEN.MAX_DEFAULT] };
+    const decayRateExpression = {
+      $divide: [maxOxygenExpression, MAX_REMAINING_LIFETIME_MS / (60 * 60 * 1000)],
     };
-
-    // Se for sopro, adiciona proteção $nin + addToSet
-    if (addToSoprosArray) {
-      updateOps.$addToSet = { sopros: userId };
-    }
+    const remainingOxygenFromExpiryExpression = {
+      $max: [
+        0,
+        {
+          $multiply: [
+            { $divide: [{ $subtract: ['$expiresAt', now] }, 60 * 60 * 1000] },
+            decayRateExpression,
+          ],
+        },
+      ],
+    };
+    const oxygenAfterInjectionExpression = {
+      $min: [
+        maxOxygenExpression,
+        { $add: [remainingOxygenFromExpiryExpression, amount] },
+      ],
+    };
+    const injection = {
+      source: deductFromWallet ? 'sopro' : source,
+      amount,
+      byUser: userId,
+      at: now,
+      metadata: deductFromWallet ? { deductedFromWallet: true, vipMultiplierApplied: applyVipMultiplier } : {},
+    };
 
     // Barreira de segurança: só atualiza se a bolha estiver viva e
-    // se o usuário ainda não soprou (quando addToSoprosArray=true)
-    const matchFilter = {
+    // se o usuário ainda não soprou (quando addToSoprosArray=true).
+    const matchFilter = withActiveCycle({
       _id: bubbleId,
-      oxygenLevel: { $gt: 0 },
-    };
+      expiresAt: { $gt: now },
+    }, now);
+
+    // Um sopro não pode consumir saldo quando o contador já está no teto.
+    if (source === 'sopro') {
+      matchFilter.$expr = {
+        $lt: ['$expiresAt', { $add: [now, MAX_REMAINING_LIFETIME_MS] }],
+      };
+    }
 
     if (addToSoprosArray) {
       matchFilter.sopros = { $nin: [userId] };
     }
+    if (source === 'sopro') {
+      matchFilter.author = { $ne: userId };
+    }
+
+    const updatePipeline = [
+      {
+        $set: {
+          oxygenLevel: oxygenAfterInjectionExpression,
+          lastOxygenDecayCheck: now,
+          oxygenDecayRate: decayRateExpression,
+          expiresAt: {
+            $cond: [
+              { $gt: [oxygenAfterInjectionExpression, 0] },
+              {
+                $min: [
+                  { $add: [now, MAX_REMAINING_LIFETIME_MS] },
+                  {
+                    $add: [now, {
+                      $multiply: [
+                        { $divide: [oxygenAfterInjectionExpression, decayRateExpression] },
+                        60 * 60 * 1000,
+                      ],
+                    }],
+                  },
+                ],
+              },
+              now,
+            ],
+          },
+          oxygenInjections: {
+            $concatArrays: [
+              { $ifNull: ['$oxygenInjections', []] },
+              { $literal: [injection] },
+            ],
+          },
+          ...(addToSoprosArray && {
+            sopros: {
+              $setUnion: [
+                { $ifNull: ['$sopros', []] },
+                { $literal: [userId] },
+              ],
+            },
+          }),
+        },
+      },
+    ];
 
     const updatedBubble = await Bubble.findOneAndUpdate(
       matchFilter,
-      updateOps,
-      { returnDocument: 'after' }
+      updatePipeline,
+      { returnDocument: 'after', updatePipeline: true }
     );
 
     // Se retornou null, a condição $nin falhou → usuário já soprou
@@ -190,32 +329,44 @@ const injectOxygen = async ({
       if (addToSoprosArray) {
         logger.warn('Conflito de sopro (duplicata):', { userId, bubbleId });
       }
+      await refundWalletDebit();
+      if (source === 'sopro' && addToSoprosArray) {
+        const currentBubble = await Bubble.findById(bubbleId).select('expiresAt sopros diedAt').lean();
+        const isDuplicate = currentBubble?.sopros?.some((id) => id.toString() === userId.toString());
+        const isAtCap = currentBubble
+          && !currentBubble.diedAt
+          && currentBubble.expiresAt > now
+          && currentBubble.expiresAt.getTime() >= now.getTime() + MAX_REMAINING_LIFETIME_MS;
+        if (isAtCap && !isDuplicate) {
+          const error = new Error('Esta bolha já está com 48 horas restantes. Aguarde o contador baixar para usar um sopro.');
+          error.code = 'LIFETIME_AT_CAP';
+          error.statusCode = 409;
+          throw error;
+        }
+      }
       return null;
     }
-
-    // Aplica decaimento pendente antes de recalcular expiresAt
-    const maxOxygen = updatedBubble.maxOxygen || OXYGEN.MAX_DEFAULT;
-    const newOxygen = Math.min(maxOxygen, updatedBubble.oxygenLevel);
-
-    // Sincroniza expiresAt como campo derivado
-    const decayRate = updatedBubble.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT;
-    const expiresAt = newOxygen > 0
-      ? new Date(Date.now() + (newOxygen / decayRate) * 60 * 60 * 1000)
-      : new Date();
-
-    await Bubble.findByIdAndUpdate(bubbleId, {
-      $set: {
-        oxygenLevel: newOxygen,
-        expiresAt,
-      }
-    });
-
-    updatedBubble.oxygenLevel = newOxygen;
-    updatedBubble.expiresAt = expiresAt;
+    bubbleUpdated = true;
 
     return updatedBubble;
   } catch (error) {
-    logger.error('Erro ao injetar oxigenio:', { bubbleId, userId, source, error: error.message });
+    if (walletDebited && !bubbleUpdated) {
+      try {
+        await refundWalletDebit();
+      } catch (refundError) {
+        logger.error('Falha ao estornar débito da wallet:', {
+          userId,
+          bubbleId,
+          error: refundError.message,
+        });
+        throw refundError;
+      }
+    }
+    if (error.code === 'INSUFFICIENT_WALLET_BALANCE') {
+      logger.warn('Saldo insuficiente na wallet para sopro:', { userId, bubbleId });
+    } else {
+      logger.error('Erro ao injetar oxigenio:', { bubbleId, userId, source, error: error.message });
+    }
     throw error;
   }
 };
@@ -235,7 +386,7 @@ const injectOxygen = async ({
  * @returns {Object} Resultado com promoções e mortes
  */
 const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set()) => {
-  // Fila de processamento: { bubbleId, depth }
+  // Fila de processamento: { bubbleId, depth, expectedParent }
   const queue = [{ bubbleId: deadBubbleId, depth: 0 }];
   const result = {
     promoted: [],
@@ -252,33 +403,42 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
 
     // Busca a bolha atual com suas filhas
     const currentBubble = await Bubble.findById(current.bubbleId)
-      .select('oxygenLevel maxOxygen childrenBubbles depthLevel author hasLeaked parentBubble')
+      .select('oxygenLevel maxOxygen depthLevel author hasLeaked parentBubble topicGroupId')
       .lean();
 
     if (!currentBubble) continue;
 
-    // Se já está morta, só propaga para as filhas
-    if (current.depth > 0 && currentBubble.oxygenLevel > 0 && currentBubble.oxygenLevel <= 0) {
-      // Já marcada como morta, segue
-    }
-
-    // Marca a bolha como morta (hasLeaked = true, oxygenLevel = 0)
+    // Morte e vazamento são estados independentes.
     if (currentBubble.oxygenLevel <= 0 || current.depth > 0) {
-      await Bubble.findByIdAndUpdate(current.bubbleId, {
+      const diedAt = new Date();
+      const deathFilter = { _id: current.bubbleId, diedAt: null };
+      if (current.depth === 0) {
+        // Não encerra uma bolha raiz que tenha sido salva por uma interação
+        // simultânea à varredura de vitalidade.
+        deathFilter.expiresAt = { $lte: diedAt };
+      } else if (current.expectedParent) {
+        // A árvore pode ser reorganizada entre a leitura e o processamento.
+        deathFilter.parentBubble = current.expectedParent;
+      }
+
+      const deathClaim = await Bubble.updateOne(deathFilter, {
         $set: {
           oxygenLevel: 0,
-          hasLeaked: true,
-          expiresAt: new Date(),
+          diedAt,
+          expiresAt: diedAt,
         }
       });
+      if (deathClaim.modifiedCount === 0) continue;
       result.dead.push(current.bubbleId);
 
-      // Notifica o autor (se não for notificação repetida)
-      if (io && currentBubble.author) {
-        io.to(`user_${currentBubble.author}`).emit('bubble_popped', {
+      // Notifica quem está acompanhando a bolha; vazamento e morte seguem separados.
+      if (io) {
+        const deathPayload = {
           bubbleId: current.bubbleId,
-          message: '💥 Sua bolha estourou por falta de oxigênio!'
-        });
+          diedAt,
+          message: 'Esta bolha morreu por falta de conversa.',
+        };
+        io.to(current.bubbleId.toString()).emit('bubble_died', deathPayload);
       }
 
       // Busca as FILHAS desta bolha e adiciona na fila
@@ -286,11 +446,27 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
         parentBubble: current.bubbleId,
         oxygenLevel: { $gt: 0 },
       })
-        .select('_id oxygenLevel maxOxygen depthLevel')
+        .select('_id oxygenLevel maxOxygen depthLevel topicGroupId commentsCount oxygenDecayRate')
         .lean();
+
+      const topicChildren = currentBubble.topicGroupId
+        ? children.filter((child) => String(child.topicGroupId) === String(currentBubble.topicGroupId))
+        : [];
+      const nextTopicMother = topicChildren
+        .filter((child) => child.oxygenLevel / (child.maxOxygen || OXYGEN.MAX_DEFAULT) > OXYGEN.PROMOTION_MIN_RATIO)
+        .sort((a, b) => (b.commentsCount || 0) - (a.commentsCount || 0))[0];
 
       for (const child of children) {
         if (processedIds.has(child._id.toString())) continue;
+
+        const isSameTopic = currentBubble.topicGroupId &&
+          String(child.topicGroupId) === String(currentBubble.topicGroupId);
+        if (isSameTopic && nextTopicMother && String(child._id) !== String(nextTopicMother._id)) {
+          await Bubble.findByIdAndUpdate(child._id, {
+            $set: { parentBubble: nextTopicMother._id, depthLevel: 1 },
+          });
+          continue;
+        }
 
         const childOxygen = child.oxygenLevel || 0;
         const childMaxOxygen = child.maxOxygen || OXYGEN.MAX_DEFAULT;
@@ -304,14 +480,21 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
           const promotionBonus = OXYGEN.INJECTION.PROMOTION;
           const newOxygen = Math.min(childMaxOxygen, childOxygen + promotionBonus);
 
+          // Recalcula expiresAt a partir do novo oxygenLevel (sincronização vitalidade)
+          const childDecayRate = child.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT;
+          const childExpiresAt = newOxygen > 0
+            ? new Date(Date.now() + (newOxygen / childDecayRate) * 60 * 60 * 1000)
+            : new Date();
+
           await Bubble.findByIdAndUpdate(child._id, {
             $set: {
               parentBubble: null,
               parentBubbleAuthor: null,
               isOrphan: true,
               promotedFromChild: true,
-              depthLevel: Math.max(0, (currentBubble.depthLevel || 0)),
+              depthLevel: 0,
               oxygenLevel: newOxygen,
+              expiresAt: childExpiresAt,
               lastOxygenDecayCheck: new Date(),
             },
             $push: {
@@ -330,14 +513,20 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
           });
 
           if (io) {
-            io.to(`bubble_${child._id}`).emit('bubble_promoted', {
+            io.to(child._id.toString()).emit('bubble_promoted', {
               bubbleId: child._id,
+              oxygenLevel: newOxygen,
+              expiresAt: childExpiresAt,
               message: '🆙 Sua bolha sobreviveu à mãe e agora é independente! +20 de oxigênio.',
             });
           }
         } else {
           // MORTE EM CASCATA: coloca na fila para processar
-          queue.push({ bubbleId: child._id, depth: current.depth + 1 });
+          queue.push({
+            bubbleId: child._id,
+            depth: current.depth + 1,
+            expectedParent: current.bubbleId,
+          });
         }
       }
     }
@@ -371,31 +560,37 @@ const checkAndProcessExpiredBubbles = async (io = null, batchSize = 100) => {
   };
 
   try {
-    // Aplica decaimento em todas as bolhas vivas primeiro (atualização em massa)
+    // Mantém o oxigênio sincronizado com expiresAt. O limite é renovável: agora+48h.
     const now = new Date();
+    const staleCheckBefore = new Date(now.getTime() - 60000);
+    const maxOxygenExpression = { $ifNull: ['$maxOxygen', OXYGEN.MAX_DEFAULT] };
+    const decayRateExpression = {
+      $divide: [maxOxygenExpression, MAX_REMAINING_LIFETIME_MS / (60 * 60 * 1000)],
+    };
     const bulkDecayResult = await Bubble.updateMany(
       {
-        oxygenLevel: { $gt: 0 },
-        lastOxygenDecayCheck: { $lt: new Date(now.getTime() - 60000) }, // >1min sem check
+        diedAt: null,
+        expiresAt: { $gt: now },
+        $or: [
+          { lastOxygenDecayCheck: { $lt: staleCheckBefore } },
+          { lastOxygenDecayCheck: { $exists: false } },
+        ],
       },
       [
         {
           $set: {
+            maxOxygen: maxOxygenExpression,
+            oxygenDecayRate: decayRateExpression,
             oxygenLevel: {
-              $max: [
-                0,
+              $min: [
+                maxOxygenExpression,
                 {
-                  $subtract: [
-                    '$oxygenLevel',
+                  $max: [
+                    0,
                     {
                       $multiply: [
-                        {
-                          $divide: [
-                            { $subtract: [now, '$lastOxygenDecayCheck'] },
-                            3600000, // 1h em ms
-                          ],
-                        },
-                        { $ifNull: ['$oxygenDecayRate', OXYGEN.DECAY_RATE_DEFAULT] },
+                        { $divide: [{ $subtract: ['$expiresAt', now] }, 3600000] },
+                        decayRateExpression,
                       ],
                     },
                   ],
@@ -405,29 +600,28 @@ const checkAndProcessExpiredBubbles = async (io = null, batchSize = 100) => {
             lastOxygenDecayCheck: now,
           },
         },
-      ]
+      ],
+      { updatePipeline: true }
+    );
+
+    await Bubble.updateMany(
+      { diedAt: null, expiresAt: { $lte: now }, oxygenLevel: { $gt: 0 } },
+      { $set: { oxygenLevel: 0, lastOxygenDecayCheck: now } }
     );
 
     logger.info(`Decaimento em massa aplicado para ${bulkDecayResult.modifiedCount} bolhas.`);
 
-    // Busca bolhas que morreram (oxygenLevel <= 0) e ainda não foram processadas
-    let skip = 0;
-    let hasMore = true;
-
-    while (hasMore) {
+    // expiresAt é a fonte da verdade da vida; O₂ é apenas sua representação visual.
+    while (true) {
       const deadBubbles = await Bubble.find({
-        oxygenLevel: { $lte: 0 },
-        hasLeaked: false,
+        diedAt: null,
+        expiresAt: { $lte: now },
       })
         .select('_id')
         .limit(batchSize)
-        .skip(skip)
         .lean();
 
-      if (deadBubbles.length === 0) {
-        hasMore = false;
-        break;
-      }
+      if (deadBubbles.length === 0) break;
 
       const processedIds = new Set();
       for (const dead of deadBubbles) {
@@ -438,7 +632,6 @@ const checkAndProcessExpiredBubbles = async (io = null, batchSize = 100) => {
         aggregatedResult.batches++;
       }
 
-      skip += deadBubbles.length;
     }
 
     logger.info(`Varredura de expiradas concluida: ${aggregatedResult.dead.length} mortas, ${aggregatedResult.promoted.length} promocoes.`);
@@ -450,104 +643,6 @@ const checkAndProcessExpiredBubbles = async (io = null, batchSize = 100) => {
 };
 
 // ============================================================
-// 5. getBubbleTree — Retorna a árvore hierárquica de uma bolha
-// ============================================================
-
-/**
- * Monta a árvore completa de uma bolha (mãe → filhas → netas...)
- * respeitando o limite de profundidade.
- * 
- * @param {ObjectId} bubbleId - ID da bolha raiz
- * @param {number} [maxDepth=3] - Profundidade máxima
- * @returns {Object} Árvore hierárquica
- */
-const getBubbleTree = async (bubbleId, maxDepth = 3) => {
-  const buildTree = async (nodeId, depth) => {
-    if (depth > maxDepth) return null;
-
-    const node = await Bubble.findById(nodeId)
-      .populate('author', 'username')
-      .select('title content oxygenLevel maxOxygen depthLevel isOrphan promotedFromChild parentBubble author createdAt')
-      .lean();
-
-    if (!node) return null;
-
-    // Aplica decaimento sob demanda
-    const vitalNode = await calculateVitality(node, false);
-
-    const children = await Bubble.find({ parentBubble: nodeId })
-      .select('_id')
-      .lean();
-
-    const tree = {
-      _id: vitalNode._id,
-      title: vitalNode.title,
-      content: vitalNode.content,
-      author: vitalNode.author,
-      oxygenLevel: vitalNode.oxygenLevel,
-      oxygenPercentage: vitalNode.maxOxygen > 0
-        ? Math.round((vitalNode.oxygenLevel / vitalNode.maxOxygen) * 100)
-        : 0,
-      isOrphan: vitalNode.isOrphan,
-      promotedFromChild: vitalNode.promotedFromChild,
-      depthLevel: depth,
-      children: [],
-    };
-
-    for (const child of children) {
-      const childTree = await buildTree(child._id, depth + 1);
-      if (childTree) tree.children.push(childTree);
-    }
-
-    return tree;
-  };
-
-  return buildTree(bubbleId, 0);
-};
-
-// ============================================================
-// 6. calculateGravityCenter — Atração temática para visualização
-// ============================================================
-
-/**
- * Calcula o centro de gravidade de um cluster de bolhas baseado
- * nos subjectVectors para posicionamento visual no frontend.
- * 
- * @param {string} subject - Tema do cluster
- * @returns {Array} Bolhas com coordenadas de posição
- */
-const getClusterBySubject = async (subject) => {
-  const bubbles = await Bubble.find({
-    subject,
-    oxygenLevel: { $gt: 0 },
-    parentBubble: null,
-  })
-    .select('_id title subject oxygenLevel maxOxygen gravityCenter subjectVector')
-    .sort({ oxygenLevel: -1 })
-    .limit(50)
-    .lean();
-
-  // Aplica decaimento sob demanda em cada uma
-  const enriched = [];
-  for (const bubble of bubbles) {
-    const vital = await calculateVitality(bubble, false);
-    enriched.push({
-      _id: vital._id,
-      title: vital.title,
-      subject: vital.subject,
-      oxygenLevel: vital.oxygenLevel,
-      oxygenPercentage: vital.maxOxygen > 0
-        ? Math.round((vital.oxygenLevel / vital.maxOxygen) * 100)
-        : 0,
-      gravityCenter: vital.gravityCenter || { x: 0, y: 0 },
-      keywords: (vital.subjectVector || []).map(k => k.keyword),
-    });
-  }
-
-  return enriched;
-};
-
-// ============================================================
 // EXPORTS
 // ============================================================
 
@@ -555,8 +650,8 @@ module.exports = {
   OXYGEN,
   calculateVitality,
   injectOxygen,
+  syncExpiresAtFromOxygen,
+  syncOxygenFromExpiresAt,
   handleBubbleDeath,
   checkAndProcessExpiredBubbles,
-  getBubbleTree,
-  getClusterBySubject,
 };

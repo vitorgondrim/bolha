@@ -5,6 +5,7 @@
 // ============================================================
 
 import { Component } from 'react';
+import BrandMark from './BrandMark';
 
 export default class ErrorBoundary extends Component {
   constructor(props) {
@@ -39,22 +40,19 @@ export default class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center p-4">
-          <div className="max-w-md w-full text-center space-y-6">
-            {/* Ícone animado */}
-            <div className="text-6xl animate-bounce">💥</div>
+        <div className="app-loader">
+          <section className="glass-card app-error__card space-y-6" role="alert">
+            <BrandMark />
 
-            {/* Título */}
             <div>
-              <h1 className="text-xl font-black text-white mb-2">
-                Algo explodiu!
+              <h1 className="mb-2 text-xl font-semibold text-white">
+                Não foi possível carregar esta página
               </h1>
               <p className="text-sm text-slate-400">
-                Um erro inesperado aconteceu. Não se preocupe, seus dados estão seguros.
+                Ocorreu um erro inesperado. Tente novamente ou volte ao feed.
               </p>
             </div>
 
-            {/* Detalhes do erro — apenas em desenvolvimento (segurança) */}
             {import.meta.env.DEV && this.state.error && (
               <div className="rounded-2xl bg-rose-950/50 border border-rose-500/20 p-4 text-left">
                 <p className="text-[10px] font-bold text-rose-400 uppercase tracking-wider mb-2">
@@ -71,22 +69,21 @@ export default class ErrorBoundary extends Component {
               </div>
             )}
 
-            {/* Botões */}
             <div className="flex gap-3 justify-center">
               <button
                 onClick={this.handleReset}
-                className="px-5 py-2.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-700 transition-all"
+                className="btn-secondary"
               >
-                🔄 Tentar novamente
+                Tentar novamente
               </button>
               <button
                 onClick={this.handleGoHome}
-                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-cyan-500 to-lime-500 text-black text-sm font-bold hover:shadow-lg hover:shadow-cyan-500/25 transition-all"
+                className="btn-primary"
               >
-                🫧 Ir para o feed
+                Ir para o feed
               </button>
             </div>
-          </div>
+          </section>
         </div>
       );
     }

@@ -10,7 +10,7 @@ import { hashSeed } from '../../utils/organicNoise';
 
 const PARTICLE_COUNT = 8;
 
-export default function DecayParticles({ bubbleId, vitality, colorRgb = '255, 45, 85' }) {
+export default function DecayParticles({ bubbleId, vitality }) {
   const particles = useMemo(() => {
     if (vitality > 0.3) return [];
     

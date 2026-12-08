@@ -6,15 +6,19 @@
 
 const express = require('express');
 const bubbleController = require('../../src/controllers/bubbleController');
+const moderationController = require('../../src/controllers/moderationController');
 const { protect, optionalAuth } = require('../../src/middlewares/authMiddleware');
 const { bubbleExistsAndAlive } = require('../../src/middlewares/bubbleMiddleware');
+const { validateObjectIdParam } = require('../../src/middlewares/validateObjectIdParam');
+const { uploadBubbleMedia } = require('../../src/middlewares/uploadMiddleware');
+const { validateBubble } = require('../../src/middlewares/sanitizeInput');
 
 // ─── Pass-through stubs ──────────────────────────────────────
 const noOp = (req, res, next) => next();
 
 /**
  * Creates a test-ready bubble router.
- * Uses real auth + bubble middleware but stubs rate limit + upload.
+ * Uses real auth, upload, and bubble middleware while stubbing rate limits.
  */
 function createTestBubbleRouter() {
   const router = express.Router();
@@ -23,14 +27,22 @@ function createTestBubbleRouter() {
   router.get('/', optionalAuth, bubbleController.getAllBubbles);
   router.get('/leaked', optionalAuth, bubbleController.getLeakedBubbles);
 
-  // Protected routes (stubbed: no rate-limit, no upload/Cloudinary)
-  router.post('/', protect, noOp, noOp, bubbleController.createBubble);
+  // Protected routes (stubbed rate limit; upload middleware is exercised)
+  router.post('/', protect, noOp, uploadBubbleMedia, validateBubble, bubbleController.createBubble);
   router.get('/my', protect, bubbleController.getMyBubbles);
   router.get('/profile', protect, bubbleController.getProfile);
   router.get('/following', protect, bubbleController.getFollowingFeed);
 
   // Parameterized routes
   router.get('/user/:userId', optionalAuth, bubbleController.getUserBubbles);
+  router.get('/:id/comments', optionalAuth, bubbleController.getBubbleComments);
+  router.post(
+    '/:id/reports',
+    protect,
+    noOp,
+    validateObjectIdParam('id', 'Bolha'),
+    moderationController.createContentReport
+  );
   router.get('/:id', optionalAuth, bubbleController.getBubbleById);
   router.delete('/:id', protect, bubbleExistsAndAlive, bubbleController.deleteBubble);
 

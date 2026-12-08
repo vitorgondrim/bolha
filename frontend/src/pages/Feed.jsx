@@ -1,579 +1,404 @@
-// ============================================================
-// FEED v7 — MENTE COLETIVA (GESTÃO DE DENSIDADE + REACT-WINDOW)
-// Rota: /feed
-//
-// Conceito: Canvas neural com bolhas vivas, com virtualização
-//           via react-window (FixedSizeList) para reduzir DOM.
-//
-// Módulos de densidade:
-//   1. GRAVIDADE: heatIndex dita distância do centro
-//   2. CIRCLE PACKING: verificação de colisão entre bolhas
-//   3. PROFUNDIDADE: blur() variável por distância do centro
-//   4. RENDERIZAÇÃO DE JANELA: oculta bolhas frias quando > X
-//
-// Virtualização:
-//   - FixedSizeList gerencia o DOM, renderizando apenas itens
-//     próximos ao viewport (overscanCount)
-//   - Cada item é posicionado absolutamente via coords espaciais
-// ============================================================
-
-import React, { useContext, useMemo, useCallback, useRef, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { AuthContext } from '../contexts/AuthContext';
-import { useToast } from '../contexts/ToastContext';
-import { useBubbles, useBubbleActions } from '../hooks/useBubbles';
-import useHapticFeedback from '../hooks/useHapticFeedback';
+import { LocateFixed, MessageCircle, Move, Search } from 'lucide-react';
 import BubbleHUD from '../components/BubbleHUD';
-import OrganicBubble from '../components/bubbles/OrganicBubble';
-import { ConnectionLines, useSoproTrails, SoproTrailRenderer } from '../components/effects/SoproRippleEffect';
+import { useBubbles } from '../hooks/useBubbles';
+import { layoutFeedBubbles, selectFeedBubbles } from '../utils/feedLayout';
+import api from '../services/api';
 
-// ═══════════════════════════════════════════════════════════════
-// CONSTANTES DE POSICIONAMENTO
-// ═══════════════════════════════════════════════════════════════
-
-/** Distância mínima entre centros de bolha (fração do raio viewport) */
-const COLLISION_PADDING_FACTOR = 0.022;
-
-/** Intensidade máxima de blur na periferia (pixels) */
-const MAX_DEPTH_BLUR = 6;
-
-/** Fator de escala mínimo na periferia */
-const MIN_PERIPHERY_SCALE = 0.35;
-
-// ═══════════════════════════════════════════════════════════════
-// FUNÇÕES AUXILIARES DE HIERARQUIA VISUAL ORGÂNICA
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * Calcula o "peso social" de uma bolha (heat index).
- */
-const getBubbleHeat = (bubble) => {
-  const likes = bubble.likes?.length || 0;
-  const sopros = bubble.sopros?.length || 0;
-  const comments = bubble.comments?.length || 0;
-  const dislikes = bubble.dislikes?.length || 0;
-  return likes + sopros * 1.5 + comments * 0.5 - dislikes * 0.3;
+const CATEGORY_COLORS = {
+  sports: '#63c9aa', technology: '#78a7ff', science: '#b39aff', food: '#f0b77e',
+  nature: '#9ecb7b', culture: '#eb94bf', society: '#81c3d1', 'open-conversation': '#c0a3ee',
 };
 
-/**
- * Detecção de colisão simples entre duas bolhas.
- * Retorna true se os círculos estiverem sobrepostos (com padding).
- */
-const circlesOverlap = (x1, y1, r1, x2, y2, r2) => {
-  const dx = x1 - x2;
-  const dy = y1 - y2;
-  const dist = Math.sqrt(dx * dx + dy * dy);
-  return dist < (r1 + r2) * (1 + COLLISION_PADDING_FACTOR);
-};
-
-/**
- * Circle Packing: realoca bolhas que colidem.
- */
-const resolveCollisions = (bubbles) => {
-  if (bubbles.length <= 1) return bubbles;
-
-  const sorted = [...bubbles].sort((a, b) => b.radius - a.radius);
-  const placed = [];
-
-  for (const bubble of sorted) {
-    let { x, y } = bubble;
-    const r = bubble.radius;
-    let collides = false;
-    let attempts = 0;
-    const maxAttempts = 30;
-
-    do {
-      collides = false;
-      for (const placedBubble of placed) {
-        if (circlesOverlap(x, y, r, placedBubble.x, placedBubble.y, placedBubble.radius)) {
-          collides = true;
-          break;
-        }
-      }
-
-      if (collides) {
-        const angle = Math.atan2(y, x);
-        const currentDist = Math.sqrt(x * x + y * y);
-        const newDist = currentDist + currentDist * 0.15 + r * 0.3;
-        x = Math.cos(angle) * newDist;
-        y = Math.sin(angle) * newDist;
-        attempts++;
-      }
-    } while (collides && attempts < maxAttempts);
-
-    placed.push({ ...bubble, x, y });
-  }
-
-  return placed;
-};
-
-/**
- * Computa propriedades espaciais — GRAVIDADE + COLISÃO + PROFUNDIDADE
- * TODAS as bolhas são sempre visíveis no feed.
- * Bolhas novas sem engajamento aparecem com tamanho reduzido mas visível.
- */
-const computeSpatialProps = (allBubbles, heats) => {
-  if (!allBubbles?.length) return [];
-  const maxHeat = Math.max(...heats, 1);
-
-  const rawProps = allBubbles.map((bubble, index) => {
-    const heat = heats[index];
-    const normalized = heat / maxHeat;
-
-    // Garante distancia minima para bolhas sem engajamento não irem pro infinito
-    const distance = 0.15 + Math.pow(1 - normalized, 1.5) * 0.70;
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-    const orbit = index * goldenAngle;
-    // Escala minima de 0.65 para nunca ficar invisível
-    const scale = 0.65 + normalized * 0.85;
-    const radius = (0.50 + normalized * 0.70) * 5;
-
-    const centerX = 50;
-    const centerY = 48;
-    const maxRadiusX = 35;
-    const maxRadiusY = 25;
-    const rawX = Math.cos(orbit) * distance * maxRadiusX;
-    const rawY = Math.sin(orbit) * distance * maxRadiusY;
-
-    const distFromCenter = Math.sqrt(rawX * rawX + rawY * rawY) / maxRadiusX;
-    // Blur máximo reduzido para bolhas periféricas
-    const depthBlur = Math.pow(distFromCenter, 1.8) * 3;
-
-    const distanceOpacity = 1.0 - Math.pow(distFromCenter, 1.5) * 0.25;
-    // 🐛 FIX: Opacidade minima de 0.75 para nunca ficar invisível (antes era 0.60)
-    const opacity = Math.max(0.75, (0.50 + normalized * 0.50) * distanceOpacity);
-
-    const depthScale = 1.0 - Math.pow(distFromCenter, 2) * 0.3;
-    const finalScale = Math.max(0.55, scale * depthScale);
-
-    return {
-      _id: bubble._id,
-      authorId: bubble.author?._id || bubble.author,
-      _heat: heat,
-      _scale: finalScale,
-      _opacity: opacity,
-      _zIndex: Math.round(normalized * 100),
-      _glowIntensity: Math.max(0.3, normalized),
-      _distance: distance,
-      _orbit: orbit,
-      _depthBlur: depthBlur,
-      _index: index,
-      _color: getHeatColor(normalized),
-      x: rawX,
-      y: rawY,
-      radius: radius * depthScale,
-      _floatDelay: (index % 7) * 0.6,
-      _driftDelay: (index % 5) * 1.2,
-    };
+const flattenConversations = (roots) => {
+  const conversations = new Map();
+  roots.forEach((root) => {
+    if (!root?._id || root.diedAt) return;
+    conversations.set(String(root._id), root);
+    (root.children || []).forEach((child) => {
+      if (!child?._id || child.diedAt) return;
+      conversations.set(String(child._id), {
+        ...child,
+        parentBubble: child.parentBubble || root._id,
+        topicGroupId: child.topicGroupId || root.topicGroupId || root._id,
+      });
+    });
   });
-
-  const resolvedPositions = resolveCollisions(rawProps);
-
-  return resolvedPositions.map((item) => {
-    const posX = 50 + item.x;
-    const posY = 48 + item.y;
-
-    return {
-      ...item,
-      _posX: posX,
-      _posY: posY,
-      _visible: true, // TODAS as bolhas são visíveis
-      _totalBubbles: resolvedPositions.length,
-    };
-  });
+  return [...conversations.values()];
 };
 
-/**
- * Mapeia intensidade de glow para cor dominante da bolha.
- */
-const getHeatColor = (intensity) => {
-  if (intensity > 0.75) return { rgb: '245, 158, 11', name: 'dourado' };
-  if (intensity > 0.45) return { rgb: '124, 58, 237', name: 'roxo' };
-  if (intensity > 0.2) return { rgb: '59, 130, 246', name: 'azul' };
-  return { rgb: '6, 182, 212', name: 'ciano' };
-};
-
-// ═══════════════════════════════════════════════════════════════
-// COMPONENTE DE ITEM — renderizado no canvas absoluto
-// ═══════════════════════════════════════════════════════════════
-
-const BubbleItem = React.memo(({ bubble, user, onLike, onDislike, onSopro, onDelete, onComment, onOpen }) => {
+function FloatingBubble({ node, index, reducedMotion, onOpen }) {
+  const [imageError, setImageError] = useState(false);
+  const bubble = node.bubble;
+  const title = (bubble.title || bubble.content || 'Conversa sem título').trim();
+  const color = CATEGORY_COLORS[node.category.id] || '#9db4c0';
+  const fontSize = Math.max(10, Math.min(15, node.size * 0.085));
   return (
-    <motion.div
-      initial={{ scale: 0, opacity: 0 }}
-      animate={{
-        scale: bubble._scale,
-        opacity: bubble._opacity,
-        left: `${bubble._posX}%`,
-        top: `${bubble._posY}%`,
-        x: '-50%',
-        y: '-50%',
-        filter: `blur(${bubble._depthBlur}px)`,
+    <motion.button
+      type="button"
+      aria-label={`Abrir conversa: ${title}`}
+      data-feed-bubble="true"
+      onClick={() => onOpen(node.id)}
+      initial={{ opacity: 0, scale: 0.82 }}
+      animate={{ opacity: 1, scale: 1, x: node.x - node.size / 2, y: node.y - node.size / 2 }}
+      exit={{ opacity: 0, scale: 0.82 }}
+      transition={{ type: 'spring', stiffness: 100, damping: 19, delay: Math.min(index * 0.018, 0.25) }}
+      className="absolute z-10 flex flex-col items-center justify-center overflow-hidden rounded-full border text-center text-white outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+      style={{
+        width: node.size, height: node.size, borderColor: `${color}88`, fontSize,
+        background: imageError || !bubble.mediaUrl ? `radial-gradient(circle at 34% 27%, ${color}3d, #0b1220f2 72%)` : '#0b1220',
+        boxShadow: `inset 0 0 24px ${color}20, 0 8px 26px #02061755`,
+        touchAction: 'manipulation',
       }}
-      exit={{
-        scale: 0,
-        opacity: 0,
-        filter: 'blur(0px)',
-        transition: { duration: 0.6, ease: 'easeInOut' },
-      }}
-      transition={{
-        scale: { duration: 1.0, ease: [0.34, 1.56, 0.64, 1] },
-        opacity: { duration: 0.8 },
-        left: { duration: 1.2, ease: 'easeOut' },
-        top: { duration: 1.2, ease: 'easeOut' },
-        filter: { duration: 0.6, ease: 'easeOut' },
-      }}
-      className="absolute will-change-transform"
-      style={{ zIndex: bubble._zIndex }}
+      whileHover={reducedMotion ? undefined : { scale: 1.035 }}
+      whileTap={{ scale: 0.97 }}
     >
-      <motion.div className="relative">
-        <OrganicBubble
-          bubble={bubble}
-          userId={user?._id}
-          glowIntensity={bubble._glowIntensity}
-          onLike={onLike}
-          onDislike={onDislike}
-          onSopro={onSopro}
-          onDelete={onDelete}
-          onComment={onComment}
-          onOpen={onOpen}
+      {bubble.mediaUrl && !imageError && (
+        <img
+          src={bubble.mediaUrl}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          decoding="async"
+          onError={() => setImageError(true)}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-75"
         />
-      </motion.div>
-    </motion.div>
+      )}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/30 via-slate-950/60 to-slate-950/95" />
+      <motion.span
+        className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-1 px-[12%] py-3"
+        animate={reducedMotion ? undefined : { y: [0, -3, 0] }}
+        transition={{ duration: 6 + (index % 5) * 0.65, delay: (index % 6) * 0.25, repeat: Infinity, ease: 'easeInOut' }}
+      >
+        {node.size >= 88 && <span className="max-w-full truncate text-[0.62em] font-medium uppercase tracking-wide text-slate-400">{node.category.label}</span>}
+        <span className="line-clamp-3 break-words font-semibold leading-tight">{title}</span>
+        <span className="flex items-center gap-1 text-[0.72em] leading-none text-slate-300">
+          <MessageCircle size={11} aria-hidden="true" />
+          {bubble.commentsCount ?? bubble.comments?.length ?? 0}
+        </span>
+        {node.isLeaked && <span className="rounded-full bg-amber-300/15 px-2 py-0.5 text-[0.67em] font-bold text-amber-200">↗ Vazou para outros temas</span>}
+      </motion.span>
+    </motion.button>
   );
-});
-BubbleItem.displayName = 'BubbleItem';
+}
 
-// ═══════════════════════════════════════════════════════════════
-// COMPONENTE PRINCIPAL
-// ═══════════════════════════════════════════════════════════════
 export default function Feed() {
   const navigate = useNavigate();
-  const { user } = useContext(AuthContext);
-
-  const toast = useToast();
-  const haptic = useHapticFeedback();
-  const canvasRef = useRef(null);
-  const { trails, spawnTrail } = useSoproTrails();
-  const mousePosRef = useRef({ x: 0, y: 0 });
-
-  // Rastreia posição do mouse via ref (sem re-render) — usado apenas no handleSopro
-  useEffect(() => {
-    const handleMouseMove = (e) => {
-      mousePosRef.current = { x: e.clientX, y: e.clientY };
-    };
-    window.addEventListener('mousemove', handleMouseMove);
-    return () => window.removeEventListener('mousemove', handleMouseMove);
-  }, []);
-
-  const {
-    bubbles,
-    isLoading,
-    isError,
-    error,
-    hasNextPage,
-    isFetchingNextPage,
-    ref,
-  } = useBubbles();
-
-  const {
-    likeBubble,
-    dislikeBubble,
-    soproBubble,
-    deleteBubble,
-    commentOnBubble,
-  } = useBubbleActions();
+  const reducedMotion = useReducedMotion();
+  const stageRef = useRef(null);
+  const pointerRef = useRef(null);
+  const draggedRef = useRef(false);
+  const topicInputRef = useRef(null);
+  const [bubbleQuery, setBubbleQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchHasMore, setSearchHasMore] = useState(false);
+  const [searchRetryKey, setSearchRetryKey] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(24);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth || 1280, height: window.innerHeight || 720 }));
+  const { bubbles: rootBubbles, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage, refetch } = useBubbles({ autoLoad: false });
 
   useEffect(() => {
     document.body.classList.add('feed-active');
     return () => document.body.classList.remove('feed-active');
   }, []);
-
-  // ═══════════════════════════════════════════════════════════════
-  // ENRIQUECE BOLHAS COM PROPRIEDADES ESPACIAIS
-  // ═══════════════════════════════════════════════════════════════
-  const { spacedBubbles, totalCount } = useMemo(() => {
-    if (!bubbles?.length) {
-      return { spacedBubbles: [], totalCount: 0 };
-    }
-    const heats = bubbles.map((b) => getBubbleHeat(b));
-    const enriched = computeSpatialProps(bubbles, heats);
-
-    return {
-      spacedBubbles: enriched,
-      totalCount: enriched.length,
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const update = () => {
+      const bounds = stage.getBoundingClientRect();
+      setViewport({ width: Math.max(280, bounds.width), height: Math.max(360, bounds.height) });
     };
-  }, [bubbles]);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+  const worldSize = useMemo(() => ({
+    width: Math.round(viewport.width * 1.7),
+    height: Math.round(viewport.height * 1.7),
+  }), [viewport]);
+  const centerMap = useCallback(() => setPan({ x: 0, y: 0 }), []);
+  useEffect(() => {
+    centerMap();
+  }, [viewport.width, viewport.height, centerMap]);
+  const handlePointerDown = (event) => {
+    if (event.button !== 0 || event.target.closest('[data-map-ui]')) return;
+    pointerRef.current = {
+      id: event.pointerId,
+      captureTarget: event.target,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: pan.x,
+      originY: pan.y,
+    };
+    draggedRef.current = false;
+    if (event.target.setPointerCapture) event.target.setPointerCapture(event.pointerId);
+  };
+  const handlePointerMove = (event) => {
+    const pointer = pointerRef.current;
+    if (!pointer || pointer.id !== event.pointerId) return;
+    const deltaX = event.clientX - pointer.startX;
+    const deltaY = event.clientY - pointer.startY;
+    if (!draggedRef.current && Math.hypot(deltaX, deltaY) < 6) return;
+    draggedRef.current = true;
+    setIsDragging(true);
+    const maxX = Math.max(0, (worldSize.width - viewport.width) / 2);
+    const maxY = Math.max(0, (worldSize.height - viewport.height) / 2);
+    setPan({
+      x: Math.max(-maxX, Math.min(maxX, pointer.originX + deltaX)),
+      y: Math.max(-maxY, Math.min(maxY, pointer.originY + deltaY)),
+    });
+  };
+  const handlePointerUp = (event) => {
+    const pointer = pointerRef.current;
+    if (pointer?.id !== event.pointerId) return;
+    pointerRef.current = null;
+    setIsDragging(false);
+    if (pointer.captureTarget.hasPointerCapture?.(event.pointerId)) {
+      pointer.captureTarget.releasePointerCapture(event.pointerId);
+    }
+    if (draggedRef.current) {
+      window.setTimeout(() => { draggedRef.current = false; }, 0);
+    }
+  };
+  const handlePointerCancel = () => {
+    pointerRef.current = null;
+    draggedRef.current = false;
+    setIsDragging(false);
+  };
+  const handleMapClickCapture = (event) => {
+    if (!draggedRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    draggedRef.current = false;
+  };
 
-  // ═══════════════════════════════════════════════════════════════
-  // HANDLERS MEMOIZADOS
-  // ═══════════════════════════════════════════════════════════════
-  const handleOpen = useCallback(
-    (bubbleId) => navigate(`/bubble/${bubbleId}`),
-    [navigate]
-  );
+  useEffect(() => {
+    setVisibleLimit(24);
+    centerMap();
+  }, [bubbleQuery, centerMap]);
 
-  const handleLike = useCallback(
-    (bubbleId) => {
+  useEffect(() => {
+    const query = bubbleQuery.trim();
+    if (!query) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      setSearchError(false);
+      setSearchPage(1);
+      setSearchHasMore(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSearchResults([]);
+    setSearchLoading(true);
+    setSearchError(false);
+    setSearchPage(1);
+    setSearchHasMore(false);
+    const timer = setTimeout(async () => {
       try {
-        likeBubble(bubbleId);
-        haptic.like();
-      } catch { toast.error('Erro ao curtir'); }
-    },
-    [likeBubble, toast, haptic]
-  );
-
-  const handleDislike = useCallback(
-    (bubbleId) => {
-      try {
-        dislikeBubble(bubbleId);
-        haptic.dislike();
-      } catch { toast.error('Erro ao dislikar'); }
-    },
-    [dislikeBubble, toast, haptic]
-  );
-
-  const handleSopro = useCallback(
-    (bubbleId) => {
-      try {
-        soproBubble(bubbleId);
-        haptic.sopro();
-        // Cria trail visual de partículas de ar
-        const hudEl = document.querySelector('.sopro-hud');
-        if (hudEl) {
-          const hudRect = hudEl.getBoundingClientRect();
-          spawnTrail(hudRect.right, hudRect.top, mousePosRef.current.x, mousePosRef.current.y);
+        const response = await api.get('/bubbles', { params: { q: query, page: 1, limit: 50 } });
+        if (!cancelled) {
+          setSearchResults(response.data.bubbles || []);
+          setSearchHasMore(Boolean(response.data.pagination?.hasMore));
         }
-      } catch { toast.error('Erro ao soprar'); }
-    },
-    [soproBubble, toast, haptic, spawnTrail]
-  );
+      } catch {
+        if (!cancelled) setSearchError(true);
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, 250);
 
-  const handleDelete = useCallback(
-    (bubbleId) => {
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [bubbleQuery, searchRetryKey]);
+
+  const conversations = useMemo(() => flattenConversations(rootBubbles), [rootBubbles]);
+  const categoryBubbles = bubbleQuery.trim() ? searchResults : conversations;
+  const selected = useMemo(() => selectFeedBubbles(categoryBubbles, visibleLimit), [categoryBubbles, visibleLimit]);
+  const mapInsets = Math.round((worldSize.height - viewport.height) / 2 + 96);
+  const positions = useMemo(() => layoutFeedBubbles(selected, worldSize, { topInset: mapInsets, bottomInset: mapInsets }), [selected, worldSize, mapInsets]);
+  const handleOpen = useCallback((id) => navigate(`/bubble/${id}`), [navigate]);
+  const handleBubbleSearch = (event) => {
+    event.preventDefault();
+    if (!bubbleQuery.trim()) {
+      topicInputRef.current?.focus();
+      return;
+    }
+    setSearchRetryKey((key) => key + 1);
+  };
+
+  const loadMore = async () => {
+    if (bubbleQuery.trim()) {
+      if (searchResults.length > visibleLimit) {
+        setVisibleLimit((limit) => limit + 12);
+        return;
+      }
+      if (!searchHasMore || searchLoading) return;
+      const nextPage = searchPage + 1;
+      setSearchLoading(true);
       try {
-        deleteBubble(bubbleId);
-        haptic.pop();
-        toast.success('Bolha estourou! 💥');
-      } catch { toast.error('Erro ao deletar'); }
-    },
-    [deleteBubble, toast, haptic]
-  );
+        const response = await api.get('/bubbles', { params: { q: bubbleQuery.trim(), page: nextPage, limit: 50 } });
+        setSearchResults((previous) => [...previous, ...(response.data.bubbles || [])]);
+        setSearchPage(nextPage);
+        setSearchHasMore(Boolean(response.data.pagination?.hasMore));
+      } catch {
+        setSearchError(true);
+      } finally {
+        setSearchLoading(false);
+      }
+      return;
+    }
+    if (categoryBubbles.length > visibleLimit) {
+      setVisibleLimit((limit) => limit + 12);
+      return;
+    }
+    if (hasNextPage && !isFetchingNextPage) {
+      await fetchNextPage();
+      setVisibleLimit((limit) => limit + 12);
+    }
+  };
 
-  const handleComment = useCallback(
-    (bubbleId, text) => {
-      try { commentOnBubble(bubbleId, text); toast.success('Comentário adicionado!'); }
-      catch { toast.error('Erro ao comentar'); }
-    },
-    [commentOnBubble, toast]
-  );
-
-  // ═══════════════════════════════════════════════════════════════
-  // RENDER — ITEM DO CANVAS ABSOLUTO (sem react-window)
-  // ═══════════════════════════════════════════════════════════════
-  const renderBubble = useCallback((bubble) => {
-    if (!bubble) return null;
-
-    return (
-      <BubbleItem
-        key={bubble._id}
-        bubble={bubble}
-        user={user}
-        onLike={handleLike}
-        onDislike={handleDislike}
-        onSopro={handleSopro}
-        onDelete={handleDelete}
-        onComment={handleComment}
-        onOpen={handleOpen}
-      />
-    );
-  }, [user, handleLike, handleDislike, handleSopro, handleDelete, handleComment, handleOpen]);
-
-  // ═══════════════════════════════════════════════════════════════
-  // ESTADOS DE CARREGAMENTO
-  // ═══════════════════════════════════════════════════════════════
-  if (isLoading) {
-    return (
-      <BubbleHUD>
-        <div className="space-canvas">
-          <div className="absolute top-1/4 left-1/4 w-[600px] h-[600px] bg-[#7c3aed]/4 rounded-full blur-[200px] animate-nebula-pulse" />
-          <div className="absolute bottom-1/4 right-1/4 w-[500px] h-[500px] bg-[#3b82f6]/3 rounded-full blur-[180px] animate-nebula-pulse" style={{ animationDelay: '3s' }} />
-        </div>
-
-        <div className="fixed inset-0 flex flex-wrap justify-center items-center content-center gap-5 p-8">
-          {[80, 120, 160, 100, 140, 90, 150, 110, 130, 85, 170, 95].map((size, i) => {
-            return (
-              <motion.div
-                key={i}
-                className="rounded-full backdrop-blur-2xl border border-cyan-500/10"
-                initial={{ scale: 0, opacity: 0 }}
-                animate={{
-                  scale: [0, 1, 0.9, 1],
-                  opacity: [0, 0.3, 0.5, 0.3],
-                }}
-                transition={{
-                  duration: 2 + (i % 3) * 0.5,
-                  delay: i * 0.15,
-                  repeat: Infinity,
-                  repeatType: 'reverse',
-                }}
-                style={{
-                  width: size,
-                  height: size,
-                  backgroundColor: `rgba(124, 58, 237, ${0.03 + (i % 5) * 0.03})`,
-                  boxShadow: `0 0 ${30 + i * 10}px rgba(124, 58, 237, ${0.02 + i * 0.01})`,
-                }}
-              />
-            );
-          })}
-
-          <motion.div
-            className="absolute bottom-1/3 left-1/2 -translate-x-1/2 text-center"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: [0, 0.5, 0.3] }}
-            transition={{ duration: 2, repeat: Infinity }}
-          >
-            <span className="text-xs font-mono text-slate-600 tracking-[0.3em] uppercase">
-              sincronizando mente coletiva...
-            </span>
-          </motion.div>
-        </div>
-      </BubbleHUD>
-    );
-  }
-
-  if (isError) {
-    return (
-      <BubbleHUD>
-        <div className="space-canvas" />
-        <div className="min-h-screen flex items-center justify-center p-6 relative z-10">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.6, ease: 'easeOut' }}
-            className="rounded-full w-80 h-80 bg-slate-950/30 backdrop-blur-2xl border border-rose-600/20 flex flex-col items-center justify-center text-center p-10 shadow-xl shadow-rose-500/5"
-            style={{
-              backdropFilter: 'blur(32px)',
-              WebkitBackdropFilter: 'blur(32px)',
-            }}
-          >
-            <div className="text-5xl mb-4 animate-bubble-pulse">💥</div>
-            <h2 className="text-xl font-bold text-white mb-2">A mente coletiva está instável</h2>
-            <p className="text-slate-500 text-sm mb-6">{error?.message || 'Distorção na rede neural. Tente reconectar.'}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="px-6 py-3 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-bold text-sm hover:shadow-lg hover:shadow-[#7c3aed]/30 transition-all active:scale-95"
-            >
-              🔄 Reconectar ao éter
-            </button>
-          </motion.div>
-        </div>
-      </BubbleHUD>
-    );
-  }
-
-  if (bubbles.length === 0) {
-    return (
-      <BubbleHUD>
-        <div className="space-canvas" />
-        <div className="min-h-screen flex items-center justify-center p-6 relative z-10">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.8, ease: 'easeOut' }}
-            className="text-center"
-          >
-            <div className="text-8xl mb-6 animate-bubble-pulse">🫧</div>
-            <h2 className="text-2xl font-black text-white mb-2">A mente coletiva está vazia</h2>
-            <p className="text-slate-500 text-sm mb-8 max-w-xs mx-auto">
-              O éter aguarda seu primeiro pensamento. Seja o pioneiro.
-            </p>
-            <button
-              onClick={() => navigate('/create')}
-              className="px-6 py-3 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-bold text-base hover:shadow-lg hover:shadow-[#7c3aed]/30 transition-all active:scale-95"
-            >
-              🫧 Soprar primeiro pensamento
-            </button>
-          </motion.div>
-        </div>
-      </BubbleHUD>
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════
-  // RENDER — CANVAS ESPACIAL (POSICIONAMENTO ABSOLUTO)
-  // ═══════════════════════════════════════════════════════════════
   return (
     <BubbleHUD>
-      {/* ─── FUNDO CÓSMICO ─── */}
-      <div className="space-canvas">
-        <div className="absolute top-1/4 left-1/4 w-[800px] h-[800px] bg-[#7c3aed]/4 rounded-full blur-[250px] animate-nebula-pulse" style={{ animationDuration: '12s' }} />
-        <div className="absolute bottom-1/4 right-1/4 w-[700px] h-[700px] bg-[#3b82f6]/3 rounded-full blur-[220px] animate-nebula-pulse" style={{ animationDuration: '15s', animationDelay: '4s' }} />
-        <div className="absolute top-2/3 left-1/3 w-[500px] h-[500px] bg-[#06b6d4]/2 rounded-full blur-[180px] animate-nebula-pulse" style={{ animationDuration: '10s', animationDelay: '2s' }} />
-        <div className="absolute top-1/3 right-1/4 w-[400px] h-[400px] bg-[#f59e0b]/2 rounded-full blur-[150px] animate-nebula-pulse" style={{ animationDuration: '18s', animationDelay: '6s' }} />
-      </div>
-
-      {/* ─── CAMPO DE CONSTELAÇÃO ─── */}
       <div
-        ref={canvasRef}
-        className="relative z-10 w-screen h-screen overflow-hidden"
-        style={{ perspective: '1200px' }}
+        ref={stageRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onClickCapture={handleMapClickCapture}
+        className={`feed-stage relative h-[100dvh] min-h-[34rem] w-full overflow-hidden bg-[#10171b] ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        style={{ backgroundImage: 'radial-gradient(ellipse at 53% 48%, rgba(81, 111, 102, 0.2), transparent 58%)', touchAction: 'none' }}
       >
-        {/* ─── CONEXÕES NEURAIS (SVG) — fios entre bolhas que o usuário interagiu ─── */}
-        <ConnectionLines bubbles={spacedBubbles} userId={user?._id} />
+        <section data-map-ui="true" aria-label="Pesquisar bolhas publicadas" className="absolute left-5 top-4 z-40">
+          <form role="search" aria-label="Pesquisar bolhas publicadas" onSubmit={handleBubbleSearch} className="feed-stage__filter flex h-10 w-[min(16rem,calc(100vw-8rem))] items-center gap-2 rounded-full border border-white/[0.09] bg-[#17211c]/95 px-3.5 text-sm text-slate-300 shadow-sm transition-colors focus-within:border-emerald-100/30">
+            <button type="submit" aria-label="Pesquisar bolhas" title="Pesquisar bolhas" className="shrink-0 text-slate-400 transition-colors hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50 rounded-full">
+              <Search size={16} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+            <input
+              ref={topicInputRef}
+              id="feed-category-filter"
+              type="search"
+              aria-label="Pesquisar bolhas publicadas"
+              aria-describedby="feed-search-help"
+              autoComplete="off"
+              maxLength={80}
+              placeholder="Pesquisar bolhas"
+              value={bubbleQuery}
+              onChange={(event) => setBubbleQuery(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent py-2 text-sm text-slate-100 outline-none placeholder:text-slate-400"
+            />
+            <span id="feed-search-help" className="sr-only">Busque bolhas publicadas pelo título, conteúdo, assunto ou nome de usuário.</span>
+          </form>
+          {bubbleQuery.trim() && (
+            <ul aria-label="Sugestões de bolhas publicadas" className="absolute left-0 top-12 z-50 m-0 max-h-80 w-[min(22rem,calc(100vw-3rem))] list-none overflow-y-auto rounded-2xl border border-white/10 bg-[#17211c]/[.98] p-1.5 shadow-2xl backdrop-blur-xl">
+              {searchLoading ? (
+                <li role="status" className="px-3 py-3 text-sm text-slate-400">Buscando bolhas…</li>
+              ) : searchError ? (
+                <li className="px-3 py-3 text-sm text-rose-200">Não foi possível carregar sugestões.</li>
+              ) : searchResults.length > 0 ? (
+                searchResults.slice(0, 6).map((bubble) => {
+                  const title = (bubble.title || bubble.content || 'Conversa sem título').trim();
+                  return (
+                    <li key={bubble._id}>
+                      <button
+                        type="button"
+                        aria-label={`Abrir bolha: ${title}`}
+                        onClick={() => handleOpen(bubble._id)}
+                        className="flex w-full flex-col items-start gap-1 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-white/[.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50"
+                      >
+                        <span className="w-full truncate text-sm font-semibold text-slate-100">{title}</span>
+                        <span className="w-full truncate text-xs text-slate-400">{bubble.subject || 'Geral'}{bubble.author?.username ? ` · @${bubble.author.username}` : ''}</span>
+                      </button>
+                    </li>
+                  );
+                })
+              ) : !searchLoading && !searchError ? (
+                <li className="px-3 py-3 text-sm text-slate-400">Nenhuma bolha publicada corresponde à busca.</li>
+              ) : null}
+            </ul>
+          )}
+        </section>
 
-        {/* ─── SOPRO TRAIL — partículas de ar viajando do HUD até a bolha ─── */}
-        <SoproTrailRenderer trails={trails} />
-
-        {/* ─── BOLHAS — renderizadas com posicionamento absoluto ─── */}
-        <AnimatePresence mode="popLayout">
-          {spacedBubbles.map((bubble) => renderBubble(bubble))}
-        </AnimatePresence>
-
-        {/* ─── CONTADOR SIMPLES DE BOLHAS NO ÉTER ─── */}
-        {totalCount > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="absolute top-4 left-1/2 -translate-x-1/2 z-50"
-          >
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/70 backdrop-blur-xl border border-slate-700/30 shadow-lg">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-60" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500" />
-              </span>
-              <span className="text-[10px] font-mono text-slate-400 tracking-tight">
-                🫧 {totalCount} bolhas no éter
-              </span>
+        {isLoading ? (
+          <div role="status" className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">As conversas estão chegando…</div>
+        ) : isError ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <p className="text-sm text-rose-200">Não foi possível carregar as conversas agora.</p>
+            <button type="button" onClick={() => refetch()} className="rounded-full border border-white/20 px-4 py-2 text-sm text-white">Tentar novamente</button>
+          </div>
+        ) : bubbleQuery.trim() && searchLoading ? (
+          <div role="status" className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">Buscando bolhas publicadas…</div>
+        ) : bubbleQuery.trim() && searchError ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center" role="alert">
+            <p className="text-sm text-rose-200">Não foi possível pesquisar as bolhas agora.</p>
+            <button type="button" onClick={() => setSearchRetryKey((key) => key + 1)} className="rounded-full border border-white/20 px-4 py-2 text-sm text-white">Tentar novamente</button>
+          </div>
+        ) : categoryBubbles.length === 0 ? (
+          <div data-map-ui="true" className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <MessageCircle size={38} strokeWidth={1.3} className="text-cyan-200" aria-hidden="true" />
+            <p className="max-w-sm text-sm text-slate-300">{bubbleQuery.trim()
+              ? `Nenhuma bolha publicada encontrada para “${bubbleQuery.trim()}”.`
+              : 'Ainda não há conversas. Uma ideia pode ser a primeira.'}</p>
+            {!bubbleQuery.trim() && <button data-map-ui="true" type="button" onClick={() => navigate('/create')} className="rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white">Criar uma bolha</button>}
+          </div>
+        ) : (
+          <>
+            <div
+              aria-label="Mapa interativo de conversas; arraste para explorar e toque numa bolha para abrir"
+              className="pointer-events-none absolute z-[1]"
+              style={{
+                width: worldSize.width,
+                height: worldSize.height,
+                left: `calc(50% - ${worldSize.width / 2}px + ${pan.x}px)`,
+                top: `calc(50% - ${worldSize.height / 2}px + ${pan.y}px)`,
+                transition: isDragging ? 'none' : 'left 220ms ease-out, top 220ms ease-out',
+              }}
+            >
+              <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
+                {positions.map((node) => {
+                  const parent = positions.find((candidate) => candidate.id === node.parentId);
+                  if (!parent) return null;
+                  const color = CATEGORY_COLORS[node.category.id] || '#9db4c0';
+                  return <line key={`${parent.id}-${node.id}`} x1={parent.x} y1={parent.y} x2={node.x} y2={node.y} stroke={color} strokeOpacity="0.22" strokeWidth="1.5" strokeDasharray="4 7" />;
+                })}
+              </svg>
+              <div className="pointer-events-auto absolute inset-0">
+                <AnimatePresence mode="popLayout">
+                  {positions.map((node, index) => <FloatingBubble key={node.id} node={node} index={index} reducedMotion={reducedMotion || isDragging} onOpen={handleOpen} />)}
+                </AnimatePresence>
+              </div>
             </div>
-          </motion.div>
-        )}
-
-        {/* ─── SENTINEL — Intersection Observer ─── */}
-        <div
-          ref={ref}
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1 h-1"
-          style={{ opacity: 0 }}
-        />
-
-        {/* Loading state sutil para próxima página */}
-        {isFetchingNextPage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="absolute bottom-8 left-1/2 -translate-x-1/2"
-          >
-            <div className="flex items-center gap-3 px-4 py-2 rounded-full bg-slate-900/60 backdrop-blur-xl border border-cyan-500/10">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500" />
+            <div data-map-ui="true" className="absolute bottom-20 right-4 z-40 flex items-center gap-2 sm:bottom-5 sm:right-5">
+              <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#17211c]/95 px-3 py-2 text-xs text-slate-300 shadow-sm">
+                <Move size={14} aria-hidden="true" /> Arraste para explorar
               </span>
-              <span className="text-[10px] font-mono text-slate-500 tracking-[0.25em] uppercase">
-                emergindo bolhas do éter...
-              </span>
+              <button
+                type="button"
+                onClick={centerMap}
+                aria-label="Centralizar mapa"
+                title="Centralizar mapa"
+                className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-[#17211c]/95 text-slate-300 shadow-sm transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50"
+              >
+                <LocateFixed size={17} aria-hidden="true" />
+              </button>
             </div>
-          </motion.div>
+            {(bubbleQuery.trim() ? searchResults.length > selected.length || searchHasMore : categoryBubbles.length > selected.length || hasNextPage) && (
+              <button data-map-ui="true" type="button" onClick={loadMore} disabled={bubbleQuery.trim() ? searchLoading : isFetchingNextPage} className="absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-lg disabled:opacity-60 sm:bottom-5">
+                {(bubbleQuery.trim() ? searchLoading : isFetchingNextPage) ? 'Carregando conversas…' : 'Mostrar mais conversas'}
+              </button>
+            )}
+          </>
         )}
       </div>
     </BubbleHUD>

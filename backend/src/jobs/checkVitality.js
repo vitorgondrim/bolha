@@ -1,354 +1,164 @@
-// ============================================================
-// BOLHA - REDE SOCIAL EFÊMERA
-// Arquivo: jobs/checkVitality.js
-// Propósito: Background Workers de Vitalidade e Herança (Mente Coletiva)
-//            Substitui checkExpiringBubbles.js com lógica de Oxygen Level
-//            e morte em cascata usando fila (queue) para evitar estouro de pilha.
-// ============================================================
-
-const Notification = require('../models/Notification');
+const mongoose = require('mongoose');
+const { randomUUID } = require('crypto');
 const Bubble = require('../models/Bubble');
-const User = require('../models/User');
+const Notification = require('../models/Notification');
+const SystemLock = require('../models/System');
 const logger = require('../utils/logger');
-
+const { checkAndProcessExpiredBubbles } = require('../services/bubbleService');
 const {
-  OXYGEN,
-  calculateVitality,
-  injectOxygen,
-  handleBubbleDeath,
-  checkAndProcessExpiredBubbles,
-  getBubbleTree,
-} = require('../services/bubbleService');
+  checkTenMinuteWarning,
+  checkExpiredBubbles,
+  sendDailyReminder,
+} = require('./checkExpiringBubbles');
 
-// ============================================================
-// FUNÇÃO AUXILIAR: Despacho de notificações em lote (bulk)
-// ============================================================
-const bulkDispatchAlerts = async (io, alerts) => {
-  if (alerts.length === 0) return;
+const LOCK_ID = 'vitality-watcher';
+const LOCK_TTL_MS = 5 * 60 * 1000;
+const DAILY_REMINDER_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const instanceId = `pid-${process.pid}-${randomUUID()}`;
+let lastDailyReminderCheckAt = 0;
 
-  try {
-    const notificationDocs = alerts.map(({ recipientId, type, content, bubbleId }) => ({
-      recipient: recipientId,
-      type,
-      content,
-      bubbleId
-    }));
-
-    const result = await Notification.insertMany(notificationDocs, { ordered: false });
-    
-    if (io) {
-      for (const notif of result) {
-        io.to(`user_${notif.recipient}`).emit('new_notification', notif);
-      }
-    }
-  } catch (error) {
-    logger.error('Falha ao despachar alertas em lote:', { error: error.message, count: alerts.length });
+/** Acquire the shared job lease. Fail closed when coordination is unavailable. */
+const acquireLock = async () => {
+  if (mongoose.connection.readyState !== 1) {
+    logger.warn('[VitalityLock] MongoDB não conectado; ciclo ignorado.');
+    return null;
   }
-};
 
-// ============================================================
-// 1. AVISO DE ZONA CRÍTICA (OxygenLevel ≤ 15%)
-// Substitui checkTenMinuteWarning — baseado em % de oxigênio, não em expiresAt
-// ============================================================
-const checkCriticalOxygenWarning = async (io) => {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + LOCK_TTL_MS);
+
   try {
-    const now = new Date();
-    const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-
-    // Busca bolhas em estado crítico (oxygenLevel ≤ 15% da capacidade máxima)
-    // Usando aggregation para calcular a porcentagem no banco
-    const criticalBubbles = await Bubble.aggregate([
+    const existing = await SystemLock.findOneAndUpdate(
       {
-        $match: {
-          oxygenLevel: { $gt: 0 },
-          hasLeaked: false,
-        }
+        _id: LOCK_ID,
+        $or: [{ expiresAt: { $lte: now } }, { ownerInstanceId: instanceId }],
       },
-      {
-        $addFields: {
-          oxygenPercentage: {
-            $cond: {
-              if: { $gt: ['$maxOxygen', 0] },
-              then: { $multiply: [{ $divide: ['$oxygenLevel', '$maxOxygen'] }, 100] },
-              else: { $multiply: [{ $divide: ['$oxygenLevel', OXYGEN.MAX_DEFAULT] }, 100] }
-            }
-          }
-        }
-      },
-      {
-        $match: {
-          oxygenPercentage: { $lte: 15 }
-        }
-      },
-      {
-        $project: {
-          author: 1,
-          content: 1,
-          oxygenLevel: 1,
-          maxOxygen: 1,
-          oxygenPercentage: 1
-        }
-      }
-    ]);
-
-    if (criticalBubbles.length === 0) return;
-
-    // Busca notificações já enviadas na última hora
-    const bubbleIds = criticalBubbles.map(b => b._id);
-    const existingNotifs = await Notification.find({
-      bubbleId: { $in: bubbleIds },
-      type: 'critical_oxygen_warning',
-      createdAt: { $gt: oneHourAgo }
-    }).select('bubbleId').lean();
-
-    const alreadyNotifiedSet = new Set(existingNotifs.map(n => n.bubbleId.toString()));
-
-    const alerts = [];
-    for (const bubble of criticalBubbles) {
-      if (alreadyNotifiedSet.has(bubble._id.toString())) continue;
-
-      const textSnippet = bubble.content?.length > 40
-        ? `${bubble.content.substring(0, 40)}...`
-        : (bubble.content || 'sem conteudo');
-
-      alerts.push({
-        recipientId: bubble.author,
-        type: 'critical_oxygen_warning',
-        content: `⚠️ SUA BOLHA ESTÁ QUASE MORRENDO! "${textSnippet}" — Oxigênio em ${Math.round(bubble.oxygenPercentage)}%. Consiga sopros ou comentários para salvá-la!`,
-        bubbleId: bubble._id
-      });
-    }
-
-    await bulkDispatchAlerts(io, alerts);
-    logger.info(`Aviso de oxigenio critico enviado para ${alerts.length} bolhas.`);
-  } catch (error) {
-    logger.error('Erro no Job checkCriticalOxygenWarning:', { error: error.message });
-  }
-};
-
-// ============================================================
-// 2. BOLHAS QUE MORRERAM (Processamento com Herança)
-// Substitui checkExpiredBubbles — usa bubbleService.handleBubbleDeath com fila
-// ============================================================
-const checkExpiredVitality = async (io) => {
-  try {
-    const result = await checkAndProcessExpiredBubbles(io, 100);
-    
-    if (result.dead.length > 0 || result.promoted.length > 0) {
-      // Notifica autores das bolhas promovidas
-      for (const promotedId of result.promoted) {
-        const promotedBubble = await Bubble.findById(promotedId)
-          .select('author')
-          .lean();
-
-        if (promotedBubble && promotedBubble.author) {
-          await bulkDispatchAlerts(io, [{
-            recipientId: promotedBubble.author,
-            type: 'promoted_from_child',
-            content: '🆙 Sua bolha sobreviveu à mãe e agora é independente! +20 de oxigênio.',
-            bubbleId: promotedId
-          }]);
-        }
-      }
-
-      logger.info(`Ciclo de vitalidade: ${result.dead.length} mortas, ${result.promoted.length} promocoes.`);
-    }
-  } catch (error) {
-    logger.error('Erro no Job checkExpiredVitality:', { error: error.message });
-  }
-};
-
-// ============================================================
-// 3. BOLHAS SALVAS NO LIMITE (Injeção de Sopro)
-// Adaptado de checkSavedBubbles — agora monitora oxygenLevel, não expiresAt
-// ============================================================
-const checkSavedBySopro = async (io) => {
-  try {
-    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
-
-    // Busca bolhas que receberam sopro (oxygenInjections) nos últimos 2 min
-    // e estavam em estado crítico antes da injeção
-    const recentInjections = await Bubble.find({
-      'oxygenInjections.source': 'sopro',
-      'oxygenInjections.at': { $gte: twoMinutesAgo },
-      hasLeaked: false,
-    })
-      .select('author oxygenInjections oxygenLevel maxOxygen')
-      .lean();
-
-    if (recentInjections.length === 0) return;
-
-    const bubbleIds = recentInjections.map(b => b._id);
-    const existingNotifs = await Notification.find({
-      bubbleId: { $in: bubbleIds },
-      type: 'saved_from_expiry',
-      createdAt: { $gt: twoMinutesAgo }
-    }).select('bubbleId').lean();
-
-    const alreadyNotifiedSet = new Set(existingNotifs.map(n => n.bubbleId.toString()));
-
-    const alerts = [];
-    for (const bubble of recentInjections) {
-      if (alreadyNotifiedSet.has(bubble._id.toString())) continue;
-
-      // Verifica se o nível de oxigênio atual ainda é crítico (< 15%)
-      const maxOxy = bubble.maxOxygen || OXYGEN.MAX_DEFAULT;
-      const oxygenPct = maxOxy > 0 ? (bubble.oxygenLevel / maxOxy) * 100 : 0;
-      const wasCritical = oxygenPct <= 25; // Considera salva se estava abaixo de 25%
-
-      if (wasCritical) {
-        alerts.push({
-          recipientId: bubble.author,
-          type: 'saved_from_expiry',
-          content: `🎉 MILAGRE! Sua bolha recebeu um sopro vital e foi SALVA! +${OXYGEN.INJECTION.SOPRO} de oxigênio.`,
-          bubbleId: bubble._id
-        });
-      }
-    }
-
-    await bulkDispatchAlerts(io, alerts);
-  } catch (error) {
-    logger.error('Erro no Job checkSavedBySopro:', { error: error.message });
-  }
-};
-
-// ============================================================
-// 4. LEMBRETE DIÁRIO (Mantido do original)
-// ============================================================
-const sendDailyReminder = async (io) => {
-  try {
-    const now = new Date();
-    if (now.getHours() !== 10) return;
-
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-
-    // Busca autores com bolhas vivas (oxygenLevel > 0)
-    const activeAuthors = await Bubble.distinct('author', { oxygenLevel: { $gt: 0 } });
-    if (activeAuthors.length === 0) return;
-
-    const existingReminders = await Notification.find({
-      recipient: { $in: activeAuthors },
-      type: 'daily_reminder',
-      createdAt: { $gte: startOfToday }
-    }).select('recipient').lean();
-
-    const alreadyNotifiedSet = new Set(existingReminders.map(n => n.recipient.toString()));
-
-    // Conta bolhas ativas por autor
-    const bubbleCounts = await Bubble.aggregate([
-      { $match: { author: { $in: activeAuthors }, oxygenLevel: { $gt: 0 } } },
-      { $group: { _id: '$author', count: { $sum: 1 } } }
-    ]);
-
-    const bubbleCountMap = new Map(bubbleCounts.map(doc => [doc._id.toString(), doc.count]));
-
-    const alerts = [];
-    for (const authorId of activeAuthors) {
-      if (alreadyNotifiedSet.has(authorId.toString())) continue;
-
-      const activeCount = bubbleCountMap.get(authorId.toString()) || 0;
-      alerts.push({
-        recipientId: authorId,
-        type: 'daily_reminder',
-        content: `⏰ BOM DIA! Você tem ${activeCount} bolha(s) flutuando hoje. Cuide delas para que não estourem!`,
-        bubbleId: null
-      });
-    }
-
-    await bulkDispatchAlerts(io, alerts);
-  } catch (error) {
-    logger.error('Erro no Job sendDailyReminder:', { error: error.message });
-  }
-};
-
-// ============================================================
-// 5. DECAIMENTO EM MASSA (Aplica decay em lote a cada ciclo)
-// ============================================================
-const applyMassDecay = async () => {
-  try {
-    const now = new Date();
-    const result = await Bubble.updateMany(
-      {
-        oxygenLevel: { $gt: 0 },
-        lastOxygenDecayCheck: { $lt: new Date(now.getTime() - 60000) },
-      },
-      [
-        {
-          $set: {
-            oxygenLevel: {
-              $max: [
-                0,
-                {
-                  $subtract: [
-                    '$oxygenLevel',
-                    {
-                      $multiply: [
-                        {
-                          $divide: [
-                            { $subtract: [now, '$lastOxygenDecayCheck'] },
-                            3600000,
-                          ],
-                        },
-                        { $ifNull: ['$oxygenDecayRate', OXYGEN.DECAY_RATE_DEFAULT] },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-            lastOxygenDecayCheck: now,
-          },
-        },
-      ]
+      { $set: { ownerInstanceId: instanceId, acquiredAt: now, expiresAt } },
+      { returnDocument: 'after' }
     );
 
-    if (result.modifiedCount > 0) {
-      logger.debug(`Decaimento em massa: ${result.modifiedCount} bolhas atualizadas.`);
+    if (existing) return existing;
+
+    // The unique _id lets only one instance win simultaneous first acquisition.
+    try {
+      return await SystemLock.create({
+        _id: LOCK_ID,
+        ownerInstanceId: instanceId,
+        acquiredAt: now,
+        expiresAt,
+      });
+    } catch (error) {
+      if (error.code === 11000) return null;
+      throw error;
     }
   } catch (error) {
-    logger.error('Erro no applyMassDecay:', { error: error.message });
+    logger.warn('[VitalityLock] Falha ao adquirir lock; ciclo ignorado.', {
+      error: error.message,
+    });
+    return null;
   }
 };
 
-// ============================================================
-// ORQUESTRAÇÃO DE DISPAROS
-// ============================================================
+const releaseLock = async () => {
+  try {
+    await SystemLock.deleteOne({ _id: LOCK_ID, ownerInstanceId: instanceId });
+  } catch (error) {
+    logger.warn('[VitalityLock] Não foi possível liberar o lock.', {
+      error: error.message,
+    });
+  }
+};
+
+const checkCriticalOxygenWarning = async (io) => {
+  const criticalBubbles = await Bubble.aggregate([
+    { $match: { oxygenLevel: { $gt: 0 }, diedAt: null } },
+    {
+      $addFields: {
+        oxygenPercentage: {
+          $multiply: [
+            { $divide: ['$oxygenLevel', { $ifNull: ['$maxOxygen', 100] }] },
+            100,
+          ],
+        },
+      },
+    },
+    { $match: { oxygenPercentage: { $lte: 15 } } },
+    { $project: { author: 1, content: 1, oxygenPercentage: 1 } },
+  ]);
+  if (!criticalBubbles.length) return;
+
+  const bubbleIds = criticalBubbles.map((bubble) => bubble._id);
+  const recentWarnings = await Notification.find({
+    bubbleId: { $in: bubbleIds },
+    type: 'critical_oxygen_warning',
+    createdAt: { $gte: new Date(Date.now() - 60 * 60 * 1000) },
+  }).select('bubbleId').lean();
+  const alreadyWarned = new Set(recentWarnings.map((item) => String(item.bubbleId)));
+  const notifications = criticalBubbles
+    .filter((bubble) => !alreadyWarned.has(String(bubble._id)))
+    .map((bubble) => ({
+      recipient: bubble.author,
+      type: 'critical_oxygen_warning',
+      bubbleId: bubble._id,
+      content: `Sua bolha está com ${Math.round(bubble.oxygenPercentage)}% de oxigênio. Converse para mantê-la viva.`,
+    }));
+  if (!notifications.length) return;
+
+  const created = await Notification.insertMany(notifications, { ordered: false });
+  for (const notification of created) {
+    if (io) io.to(`user_${notification.recipient}`).emit('new_notification', notification);
+  }
+};
+
 const startVitalityWatcher = (io) => {
-  logger.info('[Background Worker] Monitor de vitalidade (Mente Coletiva) ativo.');
+  logger.info('[Background Worker] Monitor de vitalidade ativo.');
+  let isRunning = false;
 
-  // Execuções dinâmicas a cada 60 segundos
-  const interval = setInterval(async () => {
+  const runCycle = async () => {
+    if (isRunning) return;
+    isRunning = true;
+    let lock;
+    let heartbeat;
+
     try {
-      // 1. Aplica decaimento em massa primeiro (mais eficiente que individual)
-      await applyMassDecay();
+      lock = await acquireLock();
+      if (!lock) return;
 
-      // 2. Verifica avisos de oxigênio crítico
+      heartbeat = setInterval(async () => {
+        try {
+          const result = await SystemLock.updateOne(
+            { _id: LOCK_ID, ownerInstanceId: instanceId },
+            { $set: { expiresAt: new Date(Date.now() + LOCK_TTL_MS) } }
+          );
+          if (result.matchedCount !== 1) {
+            logger.error('[VitalityLock] Lease perdido durante o ciclo.');
+          }
+        } catch (error) {
+          logger.error('[VitalityLock] Falha ao renovar lease.', {
+            error: error.message,
+          });
+        }
+      }, 30 * 1000);
+
+      await checkAndProcessExpiredBubbles(io);
+      await checkTenMinuteWarning(io);
+      await checkExpiredBubbles(io);
       await checkCriticalOxygenWarning(io);
-
-      // 3. Processa bolhas mortas com herança (fila)
-      await checkExpiredVitality(io);
-
-      // 4. Verifica bolhas salvas por sopro
-      await checkSavedBySopro(io);
+      if (Date.now() - lastDailyReminderCheckAt >= DAILY_REMINDER_CHECK_INTERVAL_MS) {
+        lastDailyReminderCheckAt = Date.now();
+        await sendDailyReminder(io);
+      }
     } catch (error) {
-      logger.error('Erro no ciclo de vitalidade:', { error: error.message });
+      logger.error('Erro no ciclo de vitalidade.', { error: error.message });
+    } finally {
+      if (heartbeat) clearInterval(heartbeat);
+      if (lock) await releaseLock();
+      isRunning = false;
     }
-  }, 60 * 1000);
+  };
 
-  // Lembrete diário (checa a cada hora se entrou na janela das 10h)
-  const reminderInterval = setInterval(async () => {
-    await sendDailyReminder(io);
-  }, 60 * 60 * 1000);
-
-  return { interval, reminderInterval };
+  const interval = setInterval(runCycle, 60 * 1000);
+  return { interval };
 };
 
-module.exports = {
-  startVitalityWatcher,
-  checkCriticalOxygenWarning,
-  checkExpiredVitality,
-  checkSavedBySopro,
-  sendDailyReminder,
-  applyMassDecay,
-};
+module.exports = { startVitalityWatcher, checkCriticalOxygenWarning };

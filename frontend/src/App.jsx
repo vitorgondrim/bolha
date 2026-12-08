@@ -6,13 +6,14 @@
 // Cada página é carregada sob demanda, reduzindo o bundle inicial.
 // ============================================================
 
-import { lazy, Suspense, useContext } from 'react';
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
-import { AuthContext } from './contexts/AuthContext';
+import { lazy, Suspense } from 'react';
+import { Routes, Route, Navigate, Outlet, useSearchParams } from 'react-router-dom';
+import useAuth from './hooks/useAuth';
+import BrandMark from './components/BrandMark';
 
 // Páginas públicas — lazy loaded
 const Home = lazy(() => import('./pages/Home'));
-const Login = lazy(() => import('./pages/Login'));
+const Register = lazy(() => import('./pages/Register'));
 const GoogleAuthCallback = lazy(() => import('./pages/GoogleAuthCallback'));
 
 // Páginas privadas — lazy loaded
@@ -21,10 +22,13 @@ const Profile = lazy(() => import('./pages/Profile'));
 const BubbleDetail = lazy(() => import('./pages/BubbleDetail'));
 const CreateBubblePage = lazy(() => import('./pages/CreateBubblePage'));
 const Explore = lazy(() => import('./pages/Explore'));
-const Leaked = lazy(() => import('./pages/Leaked'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Trending = lazy(() => import('./pages/Trending'));
+const Moderation = lazy(() => import('./pages/Moderation'));
+const VerificationAdmin = lazy(() => import('./pages/VerificationAdmin'));
+const Verification = lazy(() => import('./pages/Verification'));
+const Wallet = lazy(() => import('./pages/Wallet'));
 
 // ============================================================
 // COMPONENTE: LOADING FALLBACK
@@ -32,15 +36,13 @@ const Trending = lazy(() => import('./pages/Trending'));
 // ============================================================
 function PageLoader() {
   return (
-    <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center">
-      <div className="flex flex-col items-center gap-4">
-        <div className="relative w-12 h-12">
-          <div className="absolute inset-0 rounded-full border-3 border-slate-800" />
-          <div className="absolute inset-0 rounded-full border-3 border-transparent border-t-cyan-400 animate-spin" />
+    <div className="app-loader">
+      <div className="app-loader__card glass-card">
+        <BrandMark />
+        <div className="app-loader__orbit" aria-hidden="true">
+          <span />
         </div>
-        <p className="text-cyan-400 text-sm font-medium animate-pulse">
-          🫧 Carregando...
-        </p>
+        <p>Carregando a Bolha...</p>
       </div>
     </div>
   );
@@ -51,23 +53,30 @@ function PageLoader() {
 // Wrapper que protege rotas que exigem autenticação.
 // ============================================================
 function PrivateRoute() {
-  const { signed, loading } = useContext(AuthContext);
+  const { signed, loading } = useAuth();
 
   if (loading) {
     return <PageLoader />;
   }
 
-  return signed ? <Outlet /> : <Navigate to="/login" replace />;
+  return signed ? <Outlet /> : <Navigate to="/" replace />;
 }
 
 function FallbackRoute() {
-  const { signed, loading } = useContext(AuthContext);
+  const { signed, loading } = useAuth();
 
   if (loading) {
     return <PageLoader />;
   }
 
-  return signed ? <Navigate to="/feed" replace /> : <Navigate to="/login" replace />;
+  return signed ? <Navigate to="/feed" replace /> : <Navigate to="/" replace />;
+}
+
+function LegacyLoginRedirect() {
+  const [searchParams] = useSearchParams();
+  const destination = searchParams.get('register') === '1' ? '/register' : '/';
+
+  return <Navigate to={destination} replace />;
 }
 
 // ============================================================
@@ -79,7 +88,8 @@ export default function App() {
       <Routes>
         {/* ROTAS PÚBLICAS */}
         <Route path="/" element={<Home />} />
-        <Route path="/login" element={<Login />} />
+        <Route path="/login" element={<LegacyLoginRedirect />} />
+        <Route path="/register" element={<Register />} />
         <Route path="/auth/google/success" element={<GoogleAuthCallback />} />
 
         {/* ROTAS PRIVADAS */}
@@ -90,10 +100,14 @@ export default function App() {
           <Route path="/bubble/:id" element={<BubbleDetail />} />
           <Route path="/create" element={<CreateBubblePage />} />
           <Route path="/explore" element={<Explore />} />
-          <Route path="/leaked" element={<Leaked />} />
+          <Route path="/leaked" element={<Navigate to="/trending" replace />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/trending" element={<Trending />} />
+          <Route path="/moderation" element={<Moderation />} />
+          <Route path="/verification" element={<Verification />} />
+          <Route path="/admin/verifications" element={<VerificationAdmin />} />
+          <Route path="/wallet" element={<Wallet />} />
         </Route>
         <Route path="*" element={<FallbackRoute />} />
       </Routes>

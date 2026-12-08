@@ -41,6 +41,43 @@ const userSchema = new mongoose.Schema({
     enum: ['user', 'moderator', 'admin'],
     default: 'user'
   },
+  verifiedTypes: {
+    type: [{
+      type: String,
+      enum: ['purchased', 'network'],
+    }],
+    default: [],
+  },
+  purchasedVerificationExpiresAt: {
+    type: Date,
+    default: null,
+  },
+  verificationHistory: [{
+    type: {
+      type: String,
+      enum: ['network'],
+      required: true,
+    },
+    action: {
+      type: String,
+      enum: ['grant', 'revoke'],
+      required: true,
+    },
+    actor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    reason: {
+      type: String,
+      maxlength: 500,
+      default: '',
+    },
+    createdAt: {
+      type: Date,
+      default: Date.now,
+    },
+  }],
 
   // ============================================================
   // OAUTH PROTOCOLS (GOOGLE)
@@ -125,15 +162,13 @@ const userSchema = new mongoose.Schema({
   soprosPurchased: {
     type: Number,
     default: 0,
+    // Legacy balance retained only to migrate existing users into Wallet.balance.
   },
 }, { 
   timestamps: true,
   toJSON: { virtuals: true },
   toObject: { virtuals: true }
 });
-
-// ÍNDICE DE PERFORMANCE: Otimiza buscas de login e renderizações de perfis públicos
-userSchema.index({ username: 1, email: 1 });
 
 // ============================================================
 // MIDDLEWARE: HASH DE SENHA DEFENSIVO (CORRIGIDO)

@@ -1,6 +1,5 @@
-import { useEffect, useState, createContext, useMemo } from 'react';
-
-export const TimeContext = createContext(null);
+import { useEffect, useState, useMemo } from 'react';
+import TimeContext from './TimeContextValue';
 
 export function TimeProvider({ children }) {
   const [timeNow, setTimeNow] = useState(() => Date.now());

@@ -1,16 +1,13 @@
 import { 
-  createContext, 
   useState, 
   useCallback, 
   useMemo, 
   useEffect, 
-  useRef,
-  useContext 
+  useRef
 } from 'react';
 import api from '../services/api';
 import io from 'socket.io-client';
-
-export const AuthContext = createContext(null);
+import AuthContext from './AuthContextValue';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -44,35 +41,43 @@ export function AuthProvider({ children }) {
     // Helper para padronizar o objeto usuário
   // SEGURANÇA: email NÃO é armazenado no localStorage para evitar exposição
   // em caso de ataque XSS. O email só é trafegado via cookies httpOnly.
-  const formatUser = (fullUser) => ({
-    id: fullUser._id,
-    _id: fullUser._id,
-    username: fullUser.username,
-    // email removido do localStorage por segurança
-    avatarUrl: fullUser.avatarUrl,
-    coverUrl: fullUser.coverUrl,
-    bio: fullUser.bio,
-    dailySoprosUsed: fullUser.dailySoprosUsed || 0,
-    bubblesCreated: fullUser.totalBubblesCreated || 0,
-    leaksCount: fullUser.timesLeaked || 0,
-    soprosGiven: fullUser.totalSoprosGiven || 0,
-    followerCount: fullUser.followerCount || 0,
-    followingCount: fullUser.followingCount || 0,
-    createdAt: fullUser.createdAt,
-  });
+  const formatUser = (fullUser) => {
+    const userId = fullUser._id ?? fullUser.id;
+    return {
+      id: userId,
+      _id: userId,
+      username: fullUser.username,
+      role: fullUser.role,
+      // email removido do localStorage por segurança
+      avatarUrl: fullUser.avatarUrl,
+      coverUrl: fullUser.coverUrl,
+      bio: fullUser.bio,
+      verificationTypes: fullUser.verificationTypes || [],
+      dailySoprosUsed: fullUser.dailySoprosUsed || 0,
+      bubblesCreated: fullUser.totalBubblesCreated || 0,
+      leaksCount: fullUser.timesLeaked || 0,
+      soprosGiven: fullUser.totalSoprosGiven || 0,
+      followerCount: fullUser.followerCount || 0,
+      followingCount: fullUser.followingCount || 0,
+      createdAt: fullUser.createdAt,
+    };
+  };
 
   const fetchProfile = useCallback(async () => {
     try {
-      // Sinaliza para o interceptor que esta requisição NÃO deve tentar refresh token
-      const { data } = await api.get('/users/me', { skipAuthRedirect: true });
+      // O interceptor renova o token se ainda houver uma sessao valida.
+      const { data } = await api.get('/users/me');
       const updatedUser = formatUser(data.user);
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       setUser(updatedUser);
       return updatedUser;
     } catch (err) {
-      setUser(null);
-      localStorage.removeItem('@Bolha:user');
-      // Sessão expirada — usuário será redirecionado para login
+      // Só descarte a sessão em uma resposta explícita de autenticação inválida.
+      // Falhas de rede/servidor não devem transformar o estado local em logout.
+      if (err.response?.status === 401) {
+        setUser(null);
+        localStorage.removeItem('@Bolha:user');
+      }
       throw err;
     } finally {
       setLoading(false);
@@ -91,8 +96,10 @@ export function AuthProvider({ children }) {
       setUser(userData);
       return userData;
     } catch (err) {
-      setUser(null);
-      localStorage.removeItem('@Bolha:user');
+      if (err.response?.status === 401) {
+        setUser(null);
+        localStorage.removeItem('@Bolha:user');
+      }
       throw err;
     }
   }, []);
@@ -119,14 +126,14 @@ export function AuthProvider({ children }) {
       const { data } = await api.get('/notifications/count');
       setUnreadCount(data.count);
       return data.count;
-    } catch (err) {
+    } catch {
       // Erro silenciado — contagem ficará como 0
       return 0;
     }
   }, []);
 
   // ============================================================
-  // FUNÇÃO: register (para Login.jsx)
+  // FUNÇÃO: register (para AuthForm.jsx)
   // ============================================================
   const register = useCallback(async (username, email, password) => {
     try {
@@ -196,7 +203,9 @@ export function AuthProvider({ children }) {
 
   // Inicialização única
   useEffect(() => {
-    fetchProfile();
+    fetchProfile().catch(() => {
+      // Uma sessão ausente/inválida já limpa o estado no fetchProfile.
+    });
   }, [fetchProfile]);
 
   // Buscar contagem inicial de notificações quando usuário logar
@@ -234,7 +243,9 @@ export function AuthProvider({ children }) {
 
       // ─── HANDLERS NOMEADOS (referências estáveis para cleanup explícito) ──────
       const handleConnect = () => {
-        newSocket.emit('join_user_canvas', user.id);
+        // A sala privada é derivada pelo backend a partir do JWT do handshake.
+        // Não envia userId arbitrário: evita inscrição em canais de outros usuários.
+        newSocket.emit('join_user_canvas');
       };
 
       const handleNewNotification = (notification) => {
@@ -321,11 +332,3 @@ export function AuthProvider({ children }) {
     </AuthContext.Provider>
   );
 }
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth deve ser utilizado dentro de um AuthProvider');
-  }
-  return context;
-};

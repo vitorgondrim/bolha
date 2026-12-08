@@ -4,9 +4,8 @@
 // Propósito: Sistema de notificações visuais (toasts) sem dependências externas
 // ============================================================
 
-import { createContext, useCallback, useContext, useState } from 'react';
-
-const ToastContext = createContext(null);
+import { useCallback, useState } from 'react';
+import ToastContext from './ToastContextValue';
 
 let toastIdCounter = 0;
 
@@ -79,11 +78,3 @@ export function ToastProvider({ children }) {
     </ToastContext.Provider>
   );
 }
-
-export const useToast = () => {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast deve ser utilizado dentro de um ToastProvider');
-  }
-  return context;
-};

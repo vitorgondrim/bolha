@@ -5,19 +5,17 @@
 //            Usa Framer Motion para um efeito de onda expansiva.
 // ============================================================
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 let effectIdCounter = 0;
 
 export default function SoproEffect({ children, onActivate }) {
   const [effects, setEffects] = useState([]);
-  const idRef = useRef(0);
 
   const trigger = useCallback((event) => {
     if (event) event.stopPropagation();
 
-    const id = ++idRef.current;
     const effectId = `sopro-${Date.now()}-${effectIdCounter++}`;
 
     // Adiciona o efeito

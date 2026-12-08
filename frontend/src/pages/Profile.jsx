@@ -11,19 +11,21 @@
 //   - Modal de edição de perfil e capa
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useState, useContext, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { AuthContext } from '../contexts/AuthContext';
-import { useToast } from '../contexts/ToastContext';
+import useAuth from '../hooks/useAuth';
+import useToast from '../hooks/useToast';
 import BubbleHUD from '../components/BubbleHUD';
 import HierarchyIndicator from '../components/HierarchyIndicator';
+import VerifiedBadge from '../components/VerifiedBadge';
 import api from '../services/api';
+import { Pencil, Wind, Droplets, TrendingUp, Medal } from 'lucide-react';
 
 const TABS = [
-  { id: 'soprando', label: '🌪️', name: 'Ativas' },
-  { id: 'estouradas', label: '💥', name: 'Estouradas' },
-  { id: 'populares', label: '⭐', name: 'Populares' },
-  { id: 'recentes', label: '🕐', name: 'Recentes' },
+  { id: 'soprando', name: 'Ativas' },
+  { id: 'estouradas', name: 'Estouradas' },
+  { id: 'populares', name: 'Populares' },
+  { id: 'recentes', name: 'Recentes' },
 ];
 
 const BADGE_ICONS = {
@@ -43,12 +45,14 @@ const BADGE_GRADIENTS = {
 export default function Profile() {
   const { username } = useParams();
   const navigate = useNavigate();
-  const { user: currentUser, refreshUser } = useContext(AuthContext);
+  const { user: currentUser, refreshUser } = useAuth();
   const toast = useToast();
 
   const [profileData, setProfileData] = useState(null);
   const [activeTab, setActiveTab] = useState('soprando');
   const [isFollowing, setIsFollowing] = useState(false);
+  const [followUpdating, setFollowUpdating] = useState(false);
+  const [blockUpdating, setBlockUpdating] = useState(false);
   const [editProfileModal, setEditProfileModal] = useState(false);
   const [editCoverModal, setEditCoverModal] = useState(false);
   const [bioText, setBioText] = useState('');
@@ -64,6 +68,11 @@ export default function Profile() {
   const profileTopRef = useRef(null);
 
   const isMyProfile = !username || username === currentUser?.username;
+  const isProfileVerified = (profileData?.user?.verificationTypes || []).length > 0;
+  const hasPaidVerification = (profileData?.user?.verificationTypes || []).includes('purchased');
+  const animatedImageNote = isProfileVerified
+    ? 'GIFs animados estão liberados para sua conta verificada.'
+    : 'GIFs animados são exclusivos de contas verificadas.';
 
   // 🔥 Reset completo ao trocar de perfil: limpa estado anterior e faz scroll ao topo
   useEffect(() => {
@@ -82,7 +91,7 @@ export default function Profile() {
         setIsFollowing(res.data.user?.isFollowing || false);
         // 🔥 Scroll suave para o topo da página
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      } catch (err) {
+      } catch {
         toast.error('Erro ao carregar perfil');
       }
     };
@@ -97,7 +106,7 @@ export default function Profile() {
     try {
       const res = await api.get(`/bubbles/user/${profileData.user._id}?limit=100`);
       setProfileBubbles(res.data.bubbles || []);
-    } catch (err) {
+    } catch {
       toast.error('Não foi possível carregar as bolhas do perfil.');
       setBubblesError('Não foi possível carregar as bolhas do perfil.');
     } finally {
@@ -122,28 +131,52 @@ export default function Profile() {
   }, [profileBubbles]);
 
     // Média de oxigênio das bolhas ativas — default 0 até dados carregarem
-  const avgOxygen = useMemo(() => {
-    if (!profileBubbles?.length) return 0;
-    const alive = profileBubbles.filter((b) => new Date(b.expiresAt) > new Date());
-    if (!alive.length) return 0;
-    const total = alive.reduce((sum, b) => sum + (b.oxygenLevel || 0), 0);
-    return Math.round(total / alive.length);
-  }, [profileBubbles]);
 
-    const handleFollowToggle = async () => {
-    if (!profileData?.user?._id) return; // CORRECAO: Protecao contra objeto indefinido
+
+  const handleFollowToggle = async () => {
+    const targetUserId = profileData?.user?._id;
+    if (!targetUserId || followUpdating) return;
+    setFollowUpdating(true);
     try {
-      await api.post(`/users/follow/${profileData.user._id}`);
-      setIsFollowing(!isFollowing);
+      const response = await api.post(`/users/follow/${targetUserId}`);
+      const nextIsFollowing = Boolean(response.data?.isFollowing);
+      const followerCount = response.data?.followerCount;
+      setIsFollowing(nextIsFollowing);
       setProfileData((prev) => {
-        if (!prev?.user) return prev;
+        if (!prev?.user || prev.user._id !== targetUserId) return prev;
         return {
           ...prev,
-          user: { ...prev.user, followerCount: isFollowing ? (prev.user.followerCount || 0) - 1 : (prev.user.followerCount || 0) + 1 },
+          user: {
+            ...prev.user,
+            followerCount: Number.isFinite(followerCount) ? followerCount : prev.user.followerCount || 0,
+          },
         };
       });
-    } catch (err) {
+    } catch {
       toast.error('Erro ao seguir/deixar de seguir');
+    } finally {
+      setFollowUpdating(false);
+    }
+  };
+
+  const handleBlockToggle = async () => {
+    const targetUserId = profileData?.user?._id;
+    if (!targetUserId || blockUpdating) return;
+    setBlockUpdating(true);
+    try {
+      const request = profileData.user.isBlocked
+        ? api.delete(`/users/block/${targetUserId}`)
+        : api.post(`/users/block/${targetUserId}`);
+      const response = await request;
+      setProfileData((prev) => ({
+        ...prev,
+        user: { ...prev.user, isBlocked: Boolean(response.data?.isBlocked) },
+      }));
+      toast.success(response.data?.isBlocked ? 'Perfil ocultado do seu feed.' : 'Perfil voltou ao seu feed.');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Não foi possível atualizar o bloqueio.');
+    } finally {
+      setBlockUpdating(false);
     }
   };
 
@@ -155,14 +188,20 @@ export default function Profile() {
       const updatedUser = { ...currentUser, bio: bioText };
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       if (refreshUser) await refreshUser();
-    } catch (err) {
+    } catch {
       toast.error('Erro ao atualizar perfil');
     }
   };
 
   const handleAvatarUpload = async (e) => {
-    const file = e.target.files[0];
+    const input = e.target;
+    const file = input.files[0];
     if (!file) return;
+    if (!isProfileVerified && (file.type === 'image/gif' || /\.gif$/i.test(file.name))) {
+      toast.error('GIFs animados no perfil são exclusivos de contas verificadas.');
+      input.value = '';
+      return;
+    }
     const formData = new FormData();
     formData.append('avatar', file);
     setUploading(true);
@@ -176,12 +215,19 @@ export default function Profile() {
       toast.error(err.response?.data?.message || 'Erro ao fazer upload');
     } finally {
       setUploading(false);
+      input.value = '';
     }
   };
 
   const handleCoverUpload = async (e) => {
-    const file = e.target.files[0];
+    const input = e.target;
+    const file = input.files[0];
     if (!file) return;
+    if (!isProfileVerified && (file.type === 'image/gif' || /\.gif$/i.test(file.name))) {
+      toast.error('GIFs animados na capa são exclusivos de contas verificadas.');
+      input.value = '';
+      return;
+    }
     const formData = new FormData();
     formData.append('cover', file);
     setUploading(true);
@@ -194,6 +240,7 @@ export default function Profile() {
       toast.error(err.response?.data?.message || 'Erro ao fazer upload');
     } finally {
       setUploading(false);
+      input.value = '';
     }
   };
 
@@ -207,13 +254,13 @@ export default function Profile() {
       setCoverUrlInput('');
       if (refreshUser) await refreshUser();
     } catch (err) {
-      toast.error('Erro ao salvar capa');
+      toast.error(err.response?.data?.message || 'Erro ao salvar capa');
     } finally {
       setUploading(false);
     }
   };
 
-  const getScore = (bubble) => (bubble.likes?.length || 0) + (bubble.comments?.length || 0) * 3 + (bubble.sopros?.length || 0) * 4 - (bubble.dislikes?.length || 0) * 2;
+  const getScore = (bubble) => (bubble.likes?.length || 0) + (bubble.commentsCount ?? bubble.comments?.length ?? 0) * 3 + (bubble.sopros?.length || 0) * 4 - (bubble.dislikes?.length || 0) * 2;
 
   if (!profileData) {
     return (
@@ -224,164 +271,126 @@ export default function Profile() {
   }
 
         const { user, activeBubbles, badges } = profileData;
+  const visibleBadges = (badges || []).filter((badge) => badge.tier !== 'Bloqueado');
   const coverImage = user?.coverUrl || null;
   const avatarImage = user?.avatarUrl || null;
 
     return (
     <BubbleHUD>
-      <div ref={profileTopRef} className="max-w-2xl mx-auto pb-32 space-y-6">
+      <div ref={profileTopRef} className="profile-page mx-auto w-full max-w-5xl pb-32 space-y-6">
         {/* CARD DO PERFIL */}
-        <div className="relative rounded-3xl bg-slate-900/50 border border-slate-800/80 overflow-hidden">
-          {/* Capa com gradiente roxo/azul */}
+        <section className="profile-hero overflow-hidden rounded-3xl border border-[#314138] bg-[#151e19]">
           <div
-            className="relative h-32 bg-gradient-to-r from-[#7c3aed]/20 to-[#3b82f6]/20 bg-cover bg-center cursor-pointer transition-opacity hover:opacity-90"
-            style={coverImage ? { backgroundImage: `url(${coverImage})` } : {}}
-            onClick={() => isMyProfile && setEditCoverModal(true)}
+            className="profile-hero__cover relative h-36 bg-cover bg-center sm:h-48"
+            style={coverImage ? { backgroundImage: `url(${coverImage})` } : undefined}
           >
-            {isMyProfile && (
-              <div className={`absolute inset-0 bg-black/50 opacity-0 hover:opacity-100 transition-all flex items-center justify-center ${editProfileModal || editCoverModal ? 'pointer-events-none' : ''}`}>
-                <span className="text-white text-xs font-medium bg-slate-800/80 px-3 py-1 rounded-full">✏️ Editar capa</span>
-              </div>
-            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#151e19] via-transparent to-black/10" />
           </div>
+          {isMyProfile && <input ref={fileInputRef} type="file" accept={isProfileVerified ? 'image/*' : 'image/jpeg,image/png,image/webp'} onChange={handleAvatarUpload} className="hidden" disabled={uploading} />}
 
-          {/* ================================================================ */}
-          {/* AVATAR — centralizado, sem OxygenRing                          */}
-          {/* Container flex puro sem gap, sem position                      */}
-          {/* ================================================================ */}
-          <div className="flex justify-center mt-[-48px] mb-4">
-            {/* Avatar */}
-            <div className="relative shrink-0">
-              <div className={`w-24 h-24 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#3b82f6] p-1 shadow-xl`}>
-                {avatarImage ? (
-                  <img src={avatarImage} alt={user.username} className="w-full h-full rounded-full object-cover" />
-                ) : (
-                  <div className="w-full h-full rounded-full bg-slate-950 flex items-center justify-center text-3xl font-black text-white">
-                    {(user?.username?.charAt(0) || '?').toUpperCase()}
-                  </div>
-                )}
-              </div>
-              {isMyProfile && (
-                <>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-slate-800 border-2 border-slate-700 flex items-center justify-center text-sm hover:bg-slate-700 transition"
-                    title="Alterar foto"
-                  >
-                    📷
-                  </button>
-                  <input ref={fileInputRef} type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" disabled={uploading} />
-                </>
+          <div className="profile-hero__body relative px-5 pb-5 sm:px-7">
+            <div className={`profile-hero__avatar relative -mt-12 mb-3 h-24 w-24 shrink-0 rounded-full border-4 bg-[#24332b] sm:-mt-14 sm:h-28 sm:w-28 ${hasPaidVerification ? 'border-[#151e19] ring-2 ring-[#91b49d]/60 shadow-[0_0_22px_rgba(145,180,157,0.22)]' : 'border-[#151e19]'}`}>
+              {avatarImage ? (
+                <img src={avatarImage} alt={user.username} className="h-full w-full rounded-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center rounded-full bg-[#24332b] text-3xl font-bold text-[#d9e7dc]">
+                  {(user?.username?.charAt(0) || '?').toUpperCase()}
+                </div>
               )}
             </div>
-          </div>
-          {/* ================================================================ */}
 
-          {/* Informações do perfil */}
-          <div className="text-center px-4">
-            <h1 className="text-2xl font-black text-white mb-1">@{user.username}</h1>
-            <p className="text-slate-400 text-sm mb-4 max-w-xs mx-auto">{user.bio || '✨ Sem bio ainda...'}</p>
-
-                        <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 mb-5">
-              <div className="text-center min-w-[80px]">
-                <div className="text-xl font-bold text-white">{user.followerCount || 0}</div>
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Seguidores</div>
-              </div>
-              <div className="w-px h-8 bg-slate-700/50 self-center" />
-              <div className="text-center min-w-[80px]">
-                <div className="text-xl font-bold text-white">{user.followingCount || 0}</div>
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Seguindo</div>
-              </div>
-              <div className="w-px h-8 bg-slate-700/50 self-center" />
-              <div className="text-center min-w-[80px]">
-                <div className="text-xl font-bold text-white">{user.bubblesCreated || 0}</div>
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Bolhas</div>
-              </div>
-            </div>
-
-                        {isMyProfile ? (
-              <button onClick={() => setEditProfileModal(true)} className="mb-5 min-w-[140px] h-[38px] px-5 py-2 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-700 transition whitespace-nowrap">
-                ✏️ Editar perfil
-              </button>
-            ) : (
-              <button
-                onClick={handleFollowToggle}
-                className={`mb-5 min-w-[140px] h-[38px] px-5 py-2 rounded-full text-sm font-bold transition whitespace-nowrap ${isFollowing ? 'bg-slate-800/80 border border-slate-700 text-slate-300' : 'bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow-md shadow-[#7c3aed]/20'}`}
-              >
-                {isFollowing ? '✓ Seguindo' : '+ Seguir'}
-              </button>
-            )}
-          </div>
-
-          <div className="text-center pb-5 text-[10px] text-slate-600 border-t border-slate-800/50 pt-4 mt-2">
-            🫧 Membro desde {new Date(user.createdAt).toLocaleDateString('pt-BR')}
-          </div>
-        </div>
-
-        {/* EMBLEMAS */}
-        {badges && badges.length > 0 && (
-          <div className="rounded-3xl bg-slate-900/50 border border-slate-800/80 p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-lg">🏅</span>
-              <h3 className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Conquistas</h3>
-            </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              {badges.filter((b) => b.tier !== 'Bloqueado').map((badge) => {
-                const badgeIcon = BADGE_ICONS[badge.id] || '🏅';
-                const badgeGradient = BADGE_GRADIENTS[badge.tier] || 'from-slate-600 to-slate-700';
-                return (
-                  <div key={badge.id} className="relative group">
-                    <div className={`w-10 h-10 rounded-full bg-gradient-to-br ${badgeGradient} flex items-center justify-center text-base shadow-md cursor-help transition-transform hover:scale-110`}>
-                      {badgeIcon}
+            <div className="profile-hero__content flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="break-all text-2xl font-bold tracking-tight text-[#edf2ed]">@{user.username}</h1>
+                  <VerifiedBadge verificationTypes={user.verificationTypes} compact />
+                </div>
+                <p className="mt-2 max-w-2xl whitespace-pre-wrap break-words text-sm leading-6 text-[#a3b1a8]">
+                  {user.bio || (isMyProfile ? 'Conte um pouco sobre você.' : 'Este perfil ainda não tem uma apresentação.')}
+                </p>
+                <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
+                  {[
+                    ['Seguidores', user.followerCount || 0],
+                    ['Seguindo', user.followingCount || 0],
+                    ['Bolhas', user.bubblesCreated || 0],
+                  ].map(([label, count]) => (
+                    <div key={label} className="flex items-baseline gap-1.5">
+                      <span className="text-base font-bold text-[#e7eee8]">{count}</span>
+                      <span className="text-xs text-[#89978e]">{label}</span>
                     </div>
-                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 rounded-lg bg-slate-800 text-[9px] text-white whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-lg">
-                      {badge.name} ({badge.tier})
-                      <div className="absolute top-full left-1/2 -translate-x-1/2 w-2 h-2 rotate-45 bg-slate-800" />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                  ))}
+                </div>
+              </div>
 
-        {/* ESTATÍSTICAS RÁPIDAS */}
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            { icon: '⚡', value: user.leaksCount || 0, label: 'Vazamentos', color: 'text-lime-400', hover: 'hover:border-lime-500/30', tooltip: 'Bolhas que viralizaram 🎉' },
-            { icon: '🫧', value: user.soprosGiven || 0, label: 'Sopros dados', color: 'text-[#60a5fa]', hover: 'hover:border-[#3b82f6]/30', tooltip: 'Sopros que você deu 💨' },
-            { icon: '💨', value: user.timesLeaked || 0, label: 'Vezes vazou', color: 'text-rose-400', hover: 'hover:border-rose-500/30', tooltip: 'Suas bolhas que viralizaram 🔥' },
-          ].map((stat) => (
-            <div key={stat.label} className={`relative group text-center p-3 rounded-2xl bg-slate-900/30 border border-slate-800/50 cursor-help transition-all ${stat.hover}`}>
-              <div className="text-2xl mb-1">{stat.icon}</div>
-              <div className={`text-lg font-bold ${stat.color}`}>{stat.value}</div>
-              <div className="text-[9px] text-slate-500">{stat.label}</div>
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded-xl bg-slate-800 text-[10px] text-white whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-lg">
-                {stat.tooltip}
+              <div className="profile-hero__actions flex flex-wrap items-center gap-2 sm:justify-end">
+                {isMyProfile ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditProfileModal(true)}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#43564a] bg-[#202c25] px-4 text-sm font-semibold text-[#dfe8e0] transition hover:bg-[#2a392f]"
+                    >
+                      <Pencil size={14} aria-hidden="true" /> Editar perfil
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/wallet?section=verification')}
+                      className="min-h-10 rounded-full border border-[#43564a] px-4 text-sm font-medium text-[#a9c4b0] transition hover:bg-[#202c25]"
+                    >
+                      Verificação e selos
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={handleFollowToggle}
+                      disabled={followUpdating}
+                      className={`min-h-10 rounded-full px-5 text-sm font-semibold transition disabled:cursor-wait disabled:opacity-60 ${isFollowing ? 'border border-[#43564a] bg-[#202c25] text-[#dfe8e0]' : 'bg-[#789985] text-[#101715] hover:bg-[#a7c8b7]'}`}
+                    >
+                      {followUpdating ? 'Atualizando...' : isFollowing ? 'Seguindo' : 'Seguir'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBlockToggle}
+                      disabled={blockUpdating}
+                      className="min-h-10 rounded-full border border-rose-400/20 bg-rose-500/10 px-4 text-sm font-semibold text-rose-200 hover:bg-rose-500/20 disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {blockUpdating ? 'Atualizando...' : user.isBlocked ? 'Mostrar no feed' : 'Ocultar do feed'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
-          ))}
-        </div>
+
+            <div className="mt-6 border-t border-[#2e3a33] pt-4 text-xs text-[#75847b]">
+              Membro desde {new Date(user.createdAt).toLocaleDateString('pt-BR')}
+            </div>
+          </div>
+        </section>
+
+        <section className="profile-conversations space-y-4">
 
         {bubblesError && (
           <div className="mt-4 rounded-2xl bg-rose-950/80 border border-rose-600/20 px-4 py-3 text-sm text-rose-200">{bubblesError}</div>
         )}
 
-                {/* ABAS — com largura mínima fixa para evitar "espichamento" */}
-        <div className="mb-2">
-          <div className="flex gap-1 bg-slate-900/50 rounded-2xl p-1 border border-slate-800/50 overflow-x-auto">
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[#e7eee8]">Conversas</h2>
+            <span className="text-xs text-[#75847b]">{profileBubbles.length} no total</span>
+          </div>
+          <div className="flex gap-1 overflow-x-auto rounded-xl border border-[#2e3a33] bg-[#101715]/70 p-1">
             {TABS.map((tab) => {
               const count = tab.id === 'soprando' ? activeBubbles?.length || 0 : tab.id === 'estouradas' ? expiredBubbles.length : tab.id === 'populares' ? popularBubbles.length : recentBubbles.length;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex-1 min-w-0 flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl text-sm font-bold transition-all whitespace-nowrap ${activeTab === tab.id ? 'bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white shadow-md shadow-[#7c3aed]/20' : 'text-slate-400 hover:text-slate-200'}`}
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${activeTab === tab.id ? 'bg-[#293a30] text-[#e1ece3]' : 'text-[#89978e] hover:text-[#dce6dd]'}`}
                 >
-                  <span className="text-base shrink-0">{tab.label}</span>
-                  <span className="text-xs truncate">{tab.name}</span>
+                  <span className="truncate">{tab.name}</span>
                   {count > 0 && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${activeTab === tab.id ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'}`}>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${activeTab === tab.id ? 'bg-white/10 text-[#dce6dd]' : 'bg-[#202a25] text-[#89978e]'}`}>
                       {count}
                     </span>
                   )}
@@ -392,14 +401,14 @@ export default function Profile() {
         </div>
 
                 {/* CONTEÚDO DAS ABAS — min-h evita "pulo" ao trocar entre abas vazias */}
-        <div className="space-y-3 min-h-[200px]">
+        <div className="min-h-[200px] space-y-3">
           {/* Aba: Ativas */}
           {activeTab === 'soprando' && (activeBubbles?.length > 0 ? (
             activeBubbles.map((bubble) => (
               <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
                 <div
                   onClick={() => navigate(`/bubble/${bubble._id}`)}
-                  className="p-4 rounded-2xl bg-slate-900/40 border border-[#7c3aed]/20 hover:border-[#3b82f6]/40 transition-all cursor-pointer group"
+                  className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group"
                 >
                   <div className="flex items-center justify-between mb-2">
                     {bubble.title && <h4 className="text-white font-bold text-sm group-hover:text-[#a78bfa] transition line-clamp-1">{bubble.title}</h4>}
@@ -410,7 +419,7 @@ export default function Profile() {
                   </div>
                   <p className="text-slate-400 text-sm line-clamp-2">{bubble.content}</p>
                   <div className="mt-2 flex justify-between items-center text-[10px] text-slate-500">
-                    <span>❤️ {bubble.likes?.length || 0} · 💬 {bubble.comments?.length || 0} · 🫧 {bubble.sopros?.length || 0}</span>
+                    <span>❤️ {bubble.likes?.length || 0} · 💬 {bubble.commentsCount ?? bubble.comments?.length ?? 0} · 🫧 {bubble.sopros?.length || 0}</span>
                     <span>Expira {new Date(bubble.expiresAt).toLocaleTimeString()}</span>
                   </div>
                 </div>
@@ -436,7 +445,7 @@ export default function Profile() {
           ) : (
             expiredBubbles.map((bubble) => (
               <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
-                <div className="p-4 rounded-2xl bg-slate-900/20 border border-slate-800/50 opacity-70">
+                <div className="rounded-2xl border border-[#2e3a33] bg-[#121a16] p-4 opacity-75">
                   {bubble.title && <h4 className="text-slate-400 font-medium text-sm mb-1 line-clamp-1">{bubble.title}</h4>}
                   <p className="text-slate-500 text-sm line-clamp-2">{bubble.content}</p>
                   <div className="mt-2 text-[10px] text-slate-600">💥 Estourou em {new Date(bubble.expiresAt).toLocaleDateString()}</div>
@@ -457,7 +466,7 @@ export default function Profile() {
           ) : (
             popularBubbles.map((bubble, idx) => (
               <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
-                <div onClick={() => navigate(`/bubble/${bubble._id}`)} className="p-4 rounded-2xl bg-gradient-to-r from-yellow-500/5 to-orange-500/5 border border-yellow-500/30 hover:border-yellow-500/60 transition-all cursor-pointer group">
+                <div onClick={() => navigate(`/bubble/${bubble._id}`)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
                       <span className="text-lg">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '⭐'}</span>
@@ -482,7 +491,7 @@ export default function Profile() {
             </div>
           ) : (
             recentBubbles.slice(0, 10).map((bubble, idx) => (
-              <div key={bubble._id} onClick={() => navigate(`/bubble/${bubble._id}`)} className="p-4 rounded-2xl bg-slate-900/30 border border-slate-800/50 hover:border-[#7c3aed]/30 transition-all cursor-pointer group">
+              <div key={bubble._id} onClick={() => navigate(`/bubble/${bubble._id}`)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
                 <div className="flex items-center justify-between mb-2">
                   {bubble.title && <h4 className="text-white font-medium text-sm line-clamp-1">{bubble.title}</h4>}
                   <span className="text-[10px] text-[#60a5fa]">#{idx + 1}</span>
@@ -493,6 +502,40 @@ export default function Profile() {
             ))
           ))}
         </div>
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-[#2e3a33] bg-[#151e19]">
+          <h2 className="border-b border-[#2e3a33] px-4 py-3 text-xs font-semibold text-[#a3b1a8] sm:px-5">Atividade</h2>
+          <div className="grid grid-cols-3 divide-x divide-[#2e3a33]">
+            {[
+              { Icon: TrendingUp, value: user.leaksCount || 0, label: 'Vazamentos', tooltip: 'Bolhas que viralizaram' },
+              { Icon: Wind, value: user.soprosGiven || 0, label: 'Sopros dados', tooltip: 'Sopros que você deu' },
+              { Icon: Droplets, value: user.timesLeaked || 0, label: 'Bolhas vazadas', tooltip: 'Suas bolhas que alcançaram outras conversas' },
+            ].map((stat) => (
+              <div key={stat.label} title={stat.tooltip} className="flex min-w-0 items-center justify-center gap-2 px-2 py-3 text-center sm:gap-3 sm:py-4">
+                <stat.Icon size={16} className="hidden shrink-0 text-[#91b49d] sm:block" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-base font-bold leading-tight text-[#e7eee8]">{stat.value}</div>
+                  <div className="mt-1 truncate text-[10px] text-[#89978e] sm:text-xs">{stat.label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {visibleBadges.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#2e3a33] px-4 py-3 sm:px-5">
+              <span className="mr-1 flex items-center gap-1.5 text-[10px] font-semibold text-[#89978e]"><Medal size={14} aria-hidden="true" /> Conquistas</span>
+              {visibleBadges.map((badge) => {
+                const badgeIcon = BADGE_ICONS[badge.id] || '🏅';
+                const badgeGradient = BADGE_GRADIENTS[badge.tier] || 'from-slate-600 to-slate-700';
+                return (
+                  <span key={badge.id} title={`${badge.name} (${badge.tier})`} className={`grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br ${badgeGradient} text-xs`}>
+                    {badgeIcon}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* MODAL: EDITAR PERFIL */}
@@ -508,6 +551,7 @@ export default function Profile() {
               <div>
                 <label className="block text-xs uppercase tracking-wider text-slate-400 mb-1">📷 Foto de perfil</label>
                 <button onClick={() => fileInputRef.current?.click()} className="w-full py-2 rounded-xl bg-slate-800/80 text-[#60a5fa] text-sm hover:bg-slate-700 transition">Alterar foto</button>
+                <p className="mt-1 text-[10px] text-slate-500">{animatedImageNote}</p>
               </div>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-slate-400 mb-1">👤 Nome de usuário</label>
@@ -522,7 +566,7 @@ export default function Profile() {
             </div>
             <div className="flex gap-3 mt-6">
               <button onClick={() => setEditProfileModal(false)} className="flex-1 rounded-2xl border border-slate-700 py-2 text-slate-300 hover:bg-slate-800 transition">Cancelar</button>
-              <button onClick={handleSaveProfile} className="flex-1 rounded-2xl bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-bold py-2 hover:shadow-lg transition">Salvar</button>
+              <button onClick={handleSaveProfile} className="btn-primary flex-1">Salvar</button>
             </div>
           </div>
         </div>
@@ -535,13 +579,14 @@ export default function Profile() {
             <h2 className="text-xl font-bold text-white mb-4">🖼️ Editar capa</h2>
             <div className="space-y-4">
               <button onClick={() => coverInputRef.current?.click()} className="w-full py-3 rounded-2xl bg-slate-800/80 border border-slate-700 text-[#60a5fa] font-medium hover:bg-slate-700 transition">📁 Upload de arquivo</button>
-              <input ref={coverInputRef} type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
+              <input ref={coverInputRef} type="file" accept={isProfileVerified ? 'image/*' : 'image/jpeg,image/png,image/webp'} onChange={handleCoverUpload} className="hidden" />
+              <p className="text-xs text-slate-400">{animatedImageNote}</p>
               <div className="relative">
                 <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-slate-700" /></div>
                 <div className="relative flex justify-center text-xs"><span className="bg-slate-900 px-2 text-slate-500">ou</span></div>
               </div>
               <input type="text" value={coverUrlInput} onChange={(e) => setCoverUrlInput(e.target.value)} placeholder="Cole a URL da imagem" className="w-full rounded-2xl bg-slate-800/80 border border-slate-700 px-4 py-3 text-white placeholder-slate-500 outline-none focus:border-[#7c3aed]" />
-              <button onClick={handleCoverUrlSave} disabled={uploading} className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-bold hover:shadow-lg transition disabled:opacity-50">
+              <button onClick={handleCoverUrlSave} disabled={uploading} className="btn-primary w-full disabled:opacity-50">
                 {uploading ? 'Salvando...' : 'Salvar capa'}
               </button>
             </div>

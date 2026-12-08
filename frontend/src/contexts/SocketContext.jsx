@@ -5,22 +5,15 @@
 //            Lifecycle Management rigoroso: listeners com namespace e cleanup explícito
 // ============================================================
 
-import { createContext, useContext, useCallback, useMemo, useRef, useEffect } from 'react';
-import { useAuth } from './AuthContext';
+import { useCallback, useMemo, useRef, useEffect } from 'react';
+import useAuth from '../hooks/useAuth';
+import SocketContext from './SocketContextValue';
 
 /**
  * Namespace constante para eventos do socket.
  * Define um prefixo para cada domínio de evento, prevenindo colisão
  * e permitindo cleanup granular por namespace.
  */
-const EVENT_NAMESPACES = {
-  BUBBLE: 'bubble:',
-  AUTH: 'auth:',
-  ROOM: 'room:',
-};
-
-export const SocketContext = createContext(null);
-
 export function SocketProvider({ children }) {
   const { socket } = useAuth();
   // Ref para armazenar listeners ativos e permitir cleanup em reconexão
@@ -29,21 +22,21 @@ export function SocketProvider({ children }) {
   // Entra na sala de uma bolha específica
   const joinBubble = useCallback((bubbleId) => {
     if (socket && bubbleId) {
-      socket.emit(`${EVENT_NAMESPACES.ROOM}join_bubble`, bubbleId);
+      socket.emit('join_bubble', bubbleId);
     }
   }, [socket]);
 
   // Sai da sala de uma bolha específica
   const leaveBubble = useCallback((bubbleId) => {
     if (socket && bubbleId) {
-      socket.emit(`${EVENT_NAMESPACES.ROOM}leave_bubble`, bubbleId);
+      socket.emit('leave_bubble', bubbleId);
     }
   }, [socket]);
 
   // Entra na sala pessoal do usuário (para notificações)
-  const joinUserCanvas = useCallback((userId) => {
-    if (socket && userId) {
-      socket.emit(`${EVENT_NAMESPACES.ROOM}join_user_canvas`, userId);
+  const joinUserCanvas = useCallback(() => {
+    if (socket) {
+      socket.emit('join_user_canvas');
     }
   }, [socket]);
 
@@ -65,7 +58,6 @@ export function SocketProvider({ children }) {
       socket.on(event, handler);
 
       // Rastreia o listener ativo para permitir cleanup em reconexão
-      const listenerKey = `${event}::${handler.name || 'anonymous'}`;
       if (!activeListenersRef.current.has(event)) {
         activeListenersRef.current.set(event, new Set());
       }
@@ -155,7 +147,6 @@ export function SocketProvider({ children }) {
     emit,
     offNamespace,
     cleanupDuplicateListeners,
-    EVENT_NAMESPACES,
   }), [socket, joinBubble, leaveBubble, joinUserCanvas, on, emit, offNamespace, cleanupDuplicateListeners]);
 
   return (
@@ -164,11 +155,3 @@ export function SocketProvider({ children }) {
     </SocketContext.Provider>
   );
 }
-
-export const useSocket = () => {
-  const context = useContext(SocketContext);
-  if (!context) {
-    throw new Error('useSocket deve ser utilizado dentro de um SocketProvider');
-  }
-  return context;
-};

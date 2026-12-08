@@ -5,7 +5,7 @@
 // ============================================================
 
 import { useMemo, useState, useContext } from 'react';
-import { TimeContext } from '../../contexts/TimeContext.jsx';
+import TimeContext from '../../contexts/TimeContextValue';
 import BubbleHeader from './BubbleHeader';
 import BubbleContent from './BubbleContent';
 import BubbleProgressBar from './BubbleProgressBar';
@@ -45,12 +45,12 @@ export default function BubbleCard({
     return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
   }, [remainingMs]);
 
+  const expiresAt = bubble?.expiresAt;
   const percent = useMemo(() => {
-    if (!bubble?.createdAt || !bubble?.expiresAt) return 0;
-    const totalDuration =
-      new Date(bubble.expiresAt).getTime() - new Date(bubble.createdAt).getTime();
-    return totalDuration > 0 ? clamp((remainingMs / totalDuration) * 100, 0, 100) : 0;
-  }, [bubble?.createdAt, bubble?.expiresAt, remainingMs]);
+    if (!expiresAt) return 0;
+    const maxRemainingMs = 48 * 60 * 60 * 1000;
+    return clamp((remainingMs / maxRemainingMs) * 100, 0, 100);
+  }, [expiresAt, remainingMs]);
 
   const pressureLevel = useMemo(() => {
     if (percent <= 25) return 'critical';

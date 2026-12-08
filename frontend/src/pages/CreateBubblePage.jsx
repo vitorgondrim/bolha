@@ -18,7 +18,8 @@
 // ============================================================
 
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
 
@@ -27,6 +28,7 @@ import api from '../services/api';
 // ============================================================
 const MAX_TITLE_LENGTH = 60;
 const MAX_CONTENT_LENGTH = 500;
+const MAX_SUBJECT_LENGTH = 80;
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 // Assuntos principais (sempre visíveis)
@@ -34,7 +36,7 @@ const MAIN_SUBJECTS = ['Geral', 'Desabafo', 'Ideia', 'Pergunta', 'Humor'];
 
 // Assuntos extras (escondidos atrás de "Mostrar mais")
 const EXTRA_SUBJECTS = [
-  'Filosofia', 'Arte', 'Música', 'Tecnologia', 'Ciência',
+  'Esportes', 'Futebol', 'Basquete', 'Filosofia', 'Arte', 'Música', 'Tecnologia', 'Ciência',
   'Inspiração', 'Crítica', 'Poesia', 'Conto', 'Review', 'Notícia', 'Tutorial',
 ];
 
@@ -53,12 +55,14 @@ const TIPS = [
 // ============================================================
 export default function CreateBubblePage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryClient = useQueryClient();
 
   // ============================================================
   // ESTADO DO FORMULÁRIO
   // ============================================================
   const [title, setTitle] = useState('');
-  const [subject, setSubject] = useState('Geral');
+  const [subject, setSubject] = useState(() => searchParams.get('subject')?.slice(0, MAX_SUBJECT_LENGTH) || 'Geral');
   const [content, setContent] = useState('');
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
@@ -128,12 +132,9 @@ export default function CreateBubblePage() {
         formData.append('media', imageFile); // CORREÇÃO: backend espera campo 'media', não 'image'
       }
 
-      await api.post('/bubbles', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
+      await api.post('/bubbles', formData);
 
+      await queryClient.invalidateQueries({ queryKey: ['bubbles'] });
       setSuccess(true);
 
       // Redireciona para o feed após 1.5 segundos
@@ -167,11 +168,11 @@ export default function CreateBubblePage() {
             CABEÇALHO
             ============================================================ */}
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-black tracking-tighter bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] bg-clip-text text-transparent">
+          <h1 className="section-heading text-3xl">
             Criar Bolha
           </h1>
           <p className="text-slate-500 mt-2 text-sm">
-            Dê vida a uma ideia. Ela vai flutuar por 24h.
+            Dê vida a uma ideia. Interações renovam o contador até 48h restantes.
           </p>
         </div>
 
@@ -333,7 +334,7 @@ export default function CreateBubblePage() {
                   onClick={() => setSubject(s)}
                   className={`px-3 py-1.5 rounded-full text-xs transition-all ${
                     subject === s
-                      ? 'bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-medium shadow-sm'
+                      ? 'bg-[#1d2c35] border border-[#49636b] text-[#c1d5d7] font-medium'
                       : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
                   }`}
                 >
@@ -360,7 +361,7 @@ export default function CreateBubblePage() {
                     onClick={() => setSubject(s)}
                     className={`px-3 py-1.5 rounded-full text-xs transition-all ${
                       subject === s
-                        ? 'bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] text-white font-medium shadow-sm'
+                        ? 'bg-[#1d2c35] border border-[#49636b] text-[#c1d5d7] font-medium'
                         : 'bg-slate-800/30 text-slate-500 hover:bg-slate-700'
                     }`}
                   >
@@ -369,33 +370,40 @@ export default function CreateBubblePage() {
                 ))}
               </div>
             )}
+
+            <div className="pt-2">
+              <label htmlFor="custom-bubble-subject" className="mb-1 block text-[11px] text-slate-500">
+                Não encontrou? Escreva qualquer assunto
+              </label>
+              <input
+                id="custom-bubble-subject"
+                type="text"
+                value={subject}
+                onChange={(event) => setSubject(event.target.value.slice(0, MAX_SUBJECT_LENGTH))}
+                maxLength={MAX_SUBJECT_LENGTH}
+                placeholder="Ex.: astronomia, culinária, basquete..."
+                className="w-full rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 placeholder-slate-600 outline-none transition focus:border-cyan-500/50"
+              />
+              <p className="mt-1 text-right text-[10px] text-slate-600">{subject.length}/{MAX_SUBJECT_LENGTH}</p>
+            </div>
           </div>
 
           {/* ============================================================
               BOTÃO DE SUBMISSÃO
-              Gradiente animado com efeito hover de brilho.
               ============================================================ */}
           <button
             type="submit"
             disabled={loading || !title.trim() || !content.trim()}
-            className="relative w-full group overflow-hidden rounded-xl bg-gradient-to-r from-[#7c3aed] to-[#3b82f6] disabled:from-slate-700 disabled:to-slate-700 text-white font-bold py-4 transition-all text-lg mt-6 cursor-pointer"
+            className="btn-primary mt-6 w-full py-3.5 text-base disabled:bg-slate-700"
           >
-            {/* Efeito de brilho que desliza no hover */}
-            <div className="absolute inset-0 bg-gradient-to-r from-white/15 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
-            <div className="relative flex items-center justify-center gap-2">
+            <div className="flex items-center justify-center gap-2">
               {loading ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-black/30 border-t-black rounded-full animate-spin" />
-                  <span>Soprando...</span>
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                  <span>Publicando...</span>
                 </>
               ) : (
-                <>
-                  <span>💨</span>
-                  <span className="uppercase tracking-wider text-sm font-bold">
-                    SOPRAR BOLHA
-                  </span>
-                  <span>🫧</span>
-                </>
+                <span>Publicar bolha</span>
               )}
             </div>
           </button>

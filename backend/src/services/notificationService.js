@@ -8,6 +8,7 @@
 
 const Notification = require('../models/Notification');
 const logger = require('../utils/logger');
+const { formatNotificationForViewer } = require('../utils/notificationPrivacy');
 
 /**
  * Cria uma notificação e a emite via Socket.io em tempo real.
@@ -28,11 +29,13 @@ const createNotification = async (io, data) => {
       sender: data.sender || undefined,
       type: data.type,
       bubbleId: data.bubbleId || undefined,
+      leakGroupKey: data.leakGroupKey || undefined,
+      isAnonymousBubble: data.isAnonymousBubble === true,
       content: data.content,
     });
 
     if (io) {
-      io.to(`user_${data.recipient}`).emit('new_notification', notification);
+      io.to(`user_${data.recipient}`).emit('new_notification', formatNotificationForViewer(notification));
     }
 
     return notification;
@@ -60,11 +63,13 @@ const createNotificationsBulk = async (io, alerts) => {
   if (!alerts || alerts.length === 0) return [];
 
   try {
-    const notificationDocs = alerts.map(({ recipientId, type, content, bubbleId }) => ({
+    const notificationDocs = alerts.map(({ recipientId, type, content, bubbleId, leakGroupKey, isAnonymousBubble }) => ({
       recipient: recipientId,
       type,
       content,
       bubbleId: bubbleId || undefined,
+      leakGroupKey: leakGroupKey || undefined,
+      isAnonymousBubble: isAnonymousBubble === true,
     }));
 
     const result = await Notification.insertMany(notificationDocs, { ordered: false });
@@ -72,7 +77,7 @@ const createNotificationsBulk = async (io, alerts) => {
     if (io) {
       for (const notif of result) {
         try {
-          io.to(`user_${notif.recipient}`).emit('new_notification', notif);
+          io.to(`user_${notif.recipient}`).emit('new_notification', formatNotificationForViewer(notif));
         } catch (emitErr) {
           logger.warn('[NotificationService] Falha ao emitir notificação via Socket:', {
             notificationId: notif._id,

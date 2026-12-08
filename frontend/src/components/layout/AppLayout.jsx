@@ -1,4 +1,3 @@
-import React from 'react';
 import BubbleHUD from '../BubbleHUD';
 
 const AppLayout = ({ children }) => {

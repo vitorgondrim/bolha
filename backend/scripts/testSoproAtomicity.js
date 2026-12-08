@@ -111,13 +111,9 @@ const simulateAtomic = async (userId, bubbleId) => {
 
     let usedPurchased = false;
 
-    // Se diário falhou, tenta comprado (atomicamente: só passa se soprosPurchased > 0)
+    // Se diário falhou, o saldo comprado é controlado apenas pela Wallet.
     if (!updatedUser) {
-      updatedUser = await User.findOneAndUpdate(
-        { _id: userId, soprosPurchased: { $gt: 0 } },
-        { $inc: { soprosPurchased: -1, totalSoprosGiven: 1 } },
-        { returnDocument: 'after' }
-      );
+      updatedUser = await User.findByIdAndUpdate(userId, { $inc: { totalSoprosGiven: 1 } });
       usedPurchased = true;
     }
 
@@ -125,22 +121,32 @@ const simulateAtomic = async (userId, bubbleId) => {
 
     // Injetar oxigênio
     try {
-      if (usedPurchased) {
-        await injectOxygen({ bubbleId, userId, source: 'sopro', deductFromWallet: true, applyVipMultiplier: false });
-      } else {
-        await injectOxygen({ bubbleId, userId, source: 'sopro', customAmount: 40, deductFromWallet: false });
+      const updatedBubble = await injectOxygen({
+        bubbleId,
+        userId,
+        source: 'sopro',
+        deductFromWallet: usedPurchased,
+        applyVipMultiplier: false,
+        addToSoprosArray: true,
+      });
+
+      if (!updatedBubble) {
+        if (usedPurchased) {
+          await User.findByIdAndUpdate(userId, { $inc: { totalSoprosGiven: -1 } });
+        } else {
+          await User.findByIdAndUpdate(userId, { $inc: { dailySoprosUsed: -1, totalSoprosGiven: -1 } });
+        }
+        return { success: false, reason: 'duplicate_sopro' };
       }
     } catch (injectErr) {
       // Reverte débito
       if (usedPurchased) {
-        await User.findByIdAndUpdate(userId, { $inc: { soprosPurchased: 1, totalSoprosGiven: -1 } });
+        await User.findByIdAndUpdate(userId, { $inc: { totalSoprosGiven: -1 } });
       } else {
         await User.findByIdAndUpdate(userId, { $inc: { dailySoprosUsed: -1, totalSoprosGiven: -1 } });
       }
       return { success: false, reason: 'injection_failed', error: injectErr.message };
     }
-
-    await Bubble.findByIdAndUpdate(bubbleId, { $addToSet: { sopros: userId } });
 
     return { success: true, usedPurchased };
   } catch (error) {
@@ -241,7 +247,7 @@ const runTest = async () => {
     console.log(`   Wallet balance: ${walletA?.balance || 0}`);
     console.log(`   Bubble.sopros: ${bubbleA?.sopros?.length || 0}`);
 
-    const passAtomic = okAtomic === 1 && (userA.soprosPurchased || 0) >= 0 && (bubbleA?.sopros?.length || 0) === 1;
+    const passAtomic = okAtomic === 1 && walletA?.balance === 0 && (bubbleA?.sopros?.length || 0) === 1;
     console.log(`\n 📌 VEREDITO: ${passAtomic ? '✅ CORREÇÃO FUNCIONA' : '❌ AINDA FALHA'}`);
 
     console.log('\n');

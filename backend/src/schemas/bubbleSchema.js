@@ -24,7 +24,7 @@ const bubbleSchema = z.object({
     .transform(val => val.trim()),
 
   subject: z.string()
-    .max(30, 'Assunto: maximo 30 caracteres')
+    .max(80, 'Assunto: maximo 80 caracteres')
     .optional()
     .transform(val => val?.trim() || undefined),
 

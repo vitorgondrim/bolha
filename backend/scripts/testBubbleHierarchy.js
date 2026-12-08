@@ -93,7 +93,6 @@ const setup = async () => {
     lastOxygenDecayCheck: new Date(),
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     sopros: [],
-    childrenBubbles: [],
     depthLevel: 0,
     isOrphan: false,
     promotedFromChild: false,
@@ -142,11 +141,6 @@ const setup = async () => {
     depthLevel: 1,
   });
   f3Id = f3._id;
-
-  // Atualiza a mãe com o array de childrenBubbles
-  await Bubble.findByIdAndUpdate(maeId, {
-    $set: { childrenBubbles: [f1Id, f2Id, f3Id] },
-  });
 
   detail(`Mãe (M1)  : ${maeId}  | oxygenLevel=0   | depthLevel=0`);
   detail(`Filha (F1): ${f1Id}  | oxygenLevel=80  | depthLevel=1`);

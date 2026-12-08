@@ -8,7 +8,7 @@
 
 import { useCallback, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { TimeContext } from "../contexts/TimeContext";
+import TimeContext from "../contexts/TimeContextValue";
 import BubbleHUD from "../components/BubbleHUD";
 import api from "../services/api";
 
@@ -17,15 +17,16 @@ export default function Leaked() {
   const { timeNow } = useContext(TimeContext);
   const [bubbles, setBubbles] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const fetchLeaked = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
-      const res = await api.get("/bubbles");
-      const todas = res.data.bubbles || [];
-      setBubbles(todas.filter((b) => b.hasLeaked));
-    } catch (err) {
-      // Erro silenciado — tratado pelo estado bubblesError
+      const res = await api.get('/bubbles/leaked');
+      setBubbles(res.data.leaks || []);
+    } catch {
+      setError('Não foi possível carregar as bolhas vazadas.');
     } finally {
       setLoading(false);
     }
@@ -66,7 +67,16 @@ export default function Leaked() {
           </div>
         )}
 
-        {!loading && bubbles.length === 0 && (
+        {!loading && error && (
+          <div className="text-center py-12" role="alert">
+            <p className="text-rose-300 text-sm">{error}</p>
+            <button className="mt-3 text-cyan-300 text-sm" onClick={fetchLeaked}>
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && bubbles.length === 0 && (
           <div className="text-center py-16">
             <p className="text-5xl mb-3">🫧</p>
             <p className="text-slate-400 text-sm">Nenhuma bolha vazou ainda</p>
@@ -74,12 +84,12 @@ export default function Leaked() {
           </div>
         )}
 
-        {!loading && bubbles.length > 0 && (
+        {!loading && !error && bubbles.length > 0 && (
           <div className="space-y-3">
             {bubbles.map((bubble) => {
               const tempoRestante = new Date(bubble.expiresAt).getTime() - timeNow;
               const conexoes = (bubble.likes?.length || 0) + (bubble.sopros?.length || 0);
-              const score = conexoes + (bubble.comments?.length || 0) * 3;
+              const score = conexoes + (bubble.commentsCount ?? bubble.comments?.length ?? 0) * 3;
 
               return (
                 <button

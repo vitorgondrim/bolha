@@ -7,6 +7,10 @@
 const User = require('../models/User');
 const logger = require('../utils/logger');
 const { deleteFromCloudinary } = require('../middlewares/uploadMiddleware');
+const {
+  isGifProfileImageUrl,
+  hasActiveProfileVerification,
+} = require('../services/profileMediaPolicy');
 
 /**
  * Remove mídia anterior do Cloudinary quando um novo arquivo é enviado.
@@ -105,6 +109,16 @@ exports.updateCoverByUrl = async (req, res, next) => {
     }
 
     const cleanedUrl = coverUrl.trim();
+
+    if (isGifProfileImageUrl(cleanedUrl)) {
+      const isVerified = await hasActiveProfileVerification(req.user._id);
+      if (!isVerified) {
+        return res.status(403).json({
+          message: 'GIFs animados na capa são exclusivos de contas verificadas.',
+          code: 'GIF_REQUIRES_VERIFICATION',
+        });
+      }
+    }
 
     // Query única recuperando a capa anterior para o caso de precisar limpar disco
     const oldUserDoc = await User.findByIdAndUpdate(

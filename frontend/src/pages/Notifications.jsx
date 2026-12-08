@@ -14,10 +14,10 @@
 //   - Indicador visual de não lida (bolinha pulsante)
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useState, useContext } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
-import { AuthContext } from '../contexts/AuthContext';
+import useAuth from '../hooks/useAuth';
 import { Link } from 'react-router-dom';
 
 // ============================================================
@@ -36,6 +36,8 @@ const ICON_MAP = {
   expired: '💥',
   saved_from_expiry: '🎉',
   daily_reminder: '⏰',
+  critical_oxygen_warning: '⚠️',
+  promoted_from_child: '🆙',
 };
 
 // Estilo do card por tipo (apenas para não lidas)
@@ -44,6 +46,8 @@ const CARD_STYLE_MAP = {
   sopro: 'bg-cyan-500/10 border-cyan-500/40 shadow-cyan-500/20',
   saved_from_expiry: 'bg-green-500/10 border-green-500/40 shadow-green-500/20',
   ten_minutes_warning: 'bg-yellow-500/10 border-yellow-500/40 shadow-yellow-500/20',
+  critical_oxygen_warning: 'bg-orange-500/10 border-orange-500/40 shadow-orange-500/20',
+  promoted_from_child: 'bg-emerald-500/10 border-emerald-500/40 shadow-emerald-500/20',
   expired: 'bg-rose-500/10 border-rose-500/40 shadow-rose-500/20',
 };
 
@@ -62,7 +66,7 @@ const SECTION_TITLES = {
 // COMPONENTE PRINCIPAL
 // ============================================================
 export default function Notifications() {
-  const { refreshUnreadCount } = useContext(AuthContext);
+  const { refreshUnreadCount } = useAuth();
 
   // ============================================================
   // ESTADO
@@ -83,7 +87,7 @@ export default function Notifications() {
       const res = await api.get(`/notifications?page=${page}&limit=30`);
       setNotifications(res.data.notifications);
       setTotalPages(res.data.totalPages);
-    } catch (err) {
+    } catch {
       // Erro silenciado — tratado pelo estado error
     } finally {
       setLoading(false);
@@ -106,7 +110,7 @@ export default function Notifications() {
         prev.map((n) => (n._id === id ? { ...n, read: true } : n))
       );
       if (refreshUnreadCount) await refreshUnreadCount();
-    } catch (err) {
+    } catch {
       // Erro silenciado — tratado pelo estado error
     } finally {
       setTimeout(() => setMarkingId(null), 200);
@@ -121,7 +125,7 @@ export default function Notifications() {
       await api.patch('/notifications/read-all');
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       if (refreshUnreadCount) await refreshUnreadCount();
-    } catch (err) {
+    } catch {
       // Erro silenciado — tratado pelo estado error
     }
   };

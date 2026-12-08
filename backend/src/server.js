@@ -14,19 +14,6 @@ require('./bootstrap');
 
 const path = require('path');
 const dotenv = require('dotenv');
-const dns = require('dns');
-
-// ============================================================
-// [CHECKPOINT 2] — Configuração de DNS
-// ============================================================
-process.stdout.write('[CHECKPOINT] Forcando DNS do Google (8.8.8.8, 8.8.4.4)...\n');
-try {
-  dns.setServers(['8.8.8.8', '8.8.4.4']);
-  process.stdout.write('[CHECKPOINT] DNS setServers executado com sucesso.\n');
-} catch (dnsErr) {
-  process.stderr.write(`[CHECKPOINT] ERRO no dns.setServers: ${dnsErr.message}\n`);
-  process.stderr.write('[CHECKPOINT] Continuando mesmo sem DNS customizado...\n');
-}
 
 // Força o carregamento do arquivo .env que está na raiz (um nível acima de src)
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
@@ -51,6 +38,7 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
+const session = require('express-session');
 const rateLimit = require('express-rate-limit');
 const { Server } = require('socket.io');
 
@@ -59,9 +47,12 @@ process.stdout.write('[CHECKPOINT] Modulos carregados com sucesso.\n');
 // Importação do Middleware de Erro Centralizado (Sênior)
 process.stdout.write('[CHECKPOINT] Carregando middlewares e rotas...\n');
 const errorHandler = require('./middlewares/errorMiddleware');
+const { socketAuthMiddleware } = require('./middlewares/socketAuthMiddleware');
+const { createCsrfOriginGuard } = require('./middlewares/csrfOriginGuard');
 
 // Jobs e Monitoramento do Ciclo de Vida das Bolhas
 const { startVitalityWatcher } = require('./jobs/checkVitality');
+const { joinBubbleRoom, leaveBubbleRoom } = require('./utils/socketBubbleRoom');
 const cron = require('node-cron');
 const { cleanupOrphanFiles } = require('./jobs/cleanupOrphanUploads');
 
@@ -71,11 +62,15 @@ const bubbleRoutes = require('./routes/bubbleRoutes');
 const userRoutes = require('./routes/userRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
+const moderationRoutes = require('./routes/moderationRoutes');
+const verificationRoutes = require('./routes/verificationRoutes');
+const walletRoutes = require('./routes/walletRoutes');
 process.stdout.write('[CHECKPOINT] Middlewares e rotas carregados com sucesso.\n');
 
 // Inicialização do Express e do Servidor HTTP acoplado
 const app = express();
 const server = http.createServer(app);
+app.set('trust proxy', 1);
 
 // ============================================================
 // CONFIGURAÇÃO CENTRALIZADA DE CORS (Blindagem de Origem)
@@ -94,7 +89,8 @@ const allowedOrigins = new Set([
 
 const corsOptions = {
   origin: function (origin, callback) {
-    // Permite requisições sem origem (navegações diretas, como redirecionamento OAuth)
+    // Requisições sem Origin (navegação OAuth, curl ou server-to-server) passam por CORS;
+    // CORS não autentica essas chamadas — as rotas devem aplicar suas próprias proteções.
     if (!origin) {
       return callback(null, true);
     }
@@ -118,7 +114,7 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "blob:", "https://i.imgur.com", "https://media.giphy.com", "https://*.giphy.com", "https://*.googleusercontent.com"],
+      imgSrc: ["'self'", "data:", "blob:", "https://i.imgur.com", "https://media.giphy.com", "https://*.giphy.com", "https://*.googleusercontent.com", "https://res.cloudinary.com"],
       mediaSrc: ["'self'", "data:", "blob:"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       fontSrc: ["'self'"],
@@ -131,8 +127,23 @@ app.use(helmet({
     }
   },
 }));
-app.use(cors(corsOptions));
 app.use(cookieParser());
+app.use(createCsrfOriginGuard(allowedOrigins));
+app.use(cors(corsOptions));
+// Sessão server-side usada para vincular o parâmetro state do OAuth ao navegador
+// que iniciou a autorização, prevenindo login CSRF via Google OAuth.
+app.use(session({
+  name: 'bolha.sid',
+  secret: process.env.SESSION_SECRET || process.env.JWT_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 15 * 60 * 1000, // 15 min: tempo suficiente para completar o fluxo OAuth
+  },
+}));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -140,9 +151,10 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(httpLoggerMiddleware);
 
 // Rate Limiting Global: Proteção contra ataques de negação de serviço (DoS)
+const globalRateLimitMax = process.env.E2E_TEST_MODE === 'true' ? 5000 : 200;
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // Janela de 15 minutos
-  max: 200, // Limite de requisições por IP
+  max: globalRateLimitMax, // Preserva o limite de produção; evita false positives nos cenários E2E.
   message: { success: false, message: 'Muitas requisições vindas deste IP. Tente novamente em 15 minutos.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -158,6 +170,12 @@ const io = new Server(server, {
   cors: corsOptions, // Sênior: Compartilha estritamente os mesmos privilégios do CORS HTTP
   methods: ["GET", "POST", "PATCH", "DELETE"]
 });
+
+// ============================================================
+// AUTH DO WEBSOCKET: handshake exige JWT válido.
+// Sem token válido a conexão é recusada antes de qualquer evento ser processado.
+// ============================================================
+io.use(socketAuthMiddleware);
 
 // Middleware Injetor: Disponibiliza a instância do Socket dentro de todos os controladores
 app.use((req, res, next) => {
@@ -176,6 +194,9 @@ app.use('/api/bubbles', bubbleRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/upload', uploadRoutes);
+app.use('/api/moderation', moderationRoutes);
+app.use('/api/verification', verificationRoutes);
+app.use('/api/wallet', walletRoutes);
 
 // Redirecionamentos estratégicos de compatibilidade para fluxos OAuth
 app.get('/auth/google', (req, res) => res.redirect('/api/auth/google'));
@@ -183,9 +204,10 @@ app.get('/auth/google/callback', (req, res) => res.redirect('/api/auth/google/ca
 
 // Health Check Endpoint (Vital para serviços com auto-healing em nuvem)
 app.get('/health', (req, res) => {
-  res.status(200).json({ 
-    status: 'OK', 
-    database: mongoose.connection.readyState === 1 ? 'CONNECTED' : 'DISCONNECTED',
+  const databaseConnected = mongoose.connection.readyState === 1;
+  res.status(databaseConnected ? 200 : 503).json({
+    status: databaseConnected ? 'OK' : 'DEGRADED',
+    database: databaseConnected ? 'CONNECTED' : 'DISCONNECTED',
     timestamp: new Date().toISOString(),
     uptime: process.uptime()
   });
@@ -195,28 +217,36 @@ app.get('/health', (req, res) => {
 // WEBSOCKETS: ESCUTA E GERENCIAMENTO DE CANAIS REAL-TIME
 // ============================================================
 io.on('connection', (socket) => {
-  logger.info(`Conexao WebSocket estabelecida: ${socket.id}`);
-  
-  // Conecta o usuário à sala isolada da bolha em que ele está navegando
+  // socket.userId é definido pelo socketAuthMiddleware (handshake autenticado).
+  // Conexões sem token válido nunca chegam aqui.
+  logger.info(`Conexao WebSocket autenticada: ${socket.id} (usuario: ${socket.userId})`);
+
+  // Sala privada derivada EXCLUSIVAMENTE do usuário autenticado.
+  // Nunca aceita userId arbitrário do cliente — anti-inscrição em sala alheia.
+  socket.join(`user_${socket.userId}`);
+  logger.debug(`Canal privado de notificacoes ativado para Usuario ID: ${socket.userId}`);
+
+  // Conecta o usuário à sala isolada da bolha em que ele está navegando (usuário já autenticado)
   socket.on('join_bubble', (bubbleId) => {
-    socket.join(bubbleId);
-    logger.debug(`Canal de escuta ativado para Bolha ID: ${bubbleId}`);
+    if (!joinBubbleRoom(socket, bubbleId)) return;
+    logger.debug(`Canal de escuta ativado para Bolha ID: ${bubbleId} (usuario: ${socket.userId})`);
   });
-  
+
   // Remove o usuário da sala da bolha quando navega para outra página
   socket.on('leave_bubble', (bubbleId) => {
-    socket.leave(bubbleId);
-    logger.debug(`Canal de escuta removido para Bolha ID: ${bubbleId}`);
+    if (!leaveBubbleRoom(socket, bubbleId)) return;
+    logger.debug(`Canal de escuta removido para Bolha ID: ${bubbleId} (usuario: ${socket.userId})`);
   });
-  
-  // Conecta o usuário à sua sala pessoal privada para receber notificações em tempo real
-  socket.on('join_user_canvas', (userId) => {
-    socket.join(`user_${userId}`);
-    logger.debug(`Canal de notificacoes ativado para Usuario ID: ${userId}`);
+
+  // Mantido por compatibilidade com o frontend: a sala é sempre a do usuário autenticado.
+  // Qualquer userId enviado pelo cliente é ignorado — não há aceitação de ID arbitrário.
+  socket.on('join_user_canvas', () => {
+    socket.join(`user_${socket.userId}`);
+    logger.debug(`Canal de notificacoes re-validado para Usuario ID: ${socket.userId}`);
   });
-  
+
   socket.on('disconnect', () => {
-    logger.info(`Conexao WebSocket encerrada: ${socket.id}`);
+    logger.info(`Conexao WebSocket encerrada: ${socket.id} (usuario: ${socket.userId})`);
   });
 });
 
@@ -231,6 +261,25 @@ app.use(errorHandler);
 // ============================================================
 const PORT = process.env.PORT || 5000;
 let expiryWatchers;
+let reconnectInterval;
+let cleanupCronTask;
+let reconnectInProgress = false;
+let shuttingDown = false;
+
+const startBackgroundServices = () => {
+  if (!expiryWatchers) {
+    expiryWatchers = startVitalityWatcher(io);
+    logger.info('[WORKER] Monitor de vitalidade (Mente Coletiva) iniciado!');
+  }
+
+  if (!cleanupCronTask) {
+    cleanupCronTask = cron.schedule('0 3 * * *', async () => {
+      logger.info('[CRON] Iniciando limpeza de uploads orfaos...');
+      await cleanupOrphanFiles();
+    });
+    logger.info('[CRON] Agendador de limpeza de uploads configurado (diario, 03:00).');
+  }
+};
 
 // ============================================================
 // [CHECKPOINT 5] — Iniciando conexões de infraestrutura
@@ -250,10 +299,8 @@ const RETRY_INTERVAL_MS = 5000; // 5 segundos
  */
 async function connectWithRetry(attempt = 1) {
   const uri = process.env.MONGO_URI;
-  const uriPreview = uri ? uri.substring(0, 25) + '...' : 'UNDEFINED';
 
   process.stdout.write(`[CHECKPOINT] Tentativa ${attempt}/${MAX_RETRIES} de conexao MongoDB...\n`);
-  process.stdout.write(`[CHECKPOINT] MONGO_URI prefix: ${uriPreview}\n`);
   logger.info(`[CHECKPOINT] Tentativa ${attempt}/${MAX_RETRIES} de conexao MongoDB...`);
 
   try {
@@ -263,25 +310,14 @@ async function connectWithRetry(attempt = 1) {
     // Log detalhado do erro real do Mongoose/MongoDB
     const errorDetails = {
       name: err.name || 'Unknown',
-      message: err.message || 'Sem mensagem de erro',
       code: err.code || 'N/A',
       codeName: err.codeName || 'N/A',
-      stack: err.stack || 'Sem stack trace',
     };
-
-    if (err.reason) {
-      errorDetails.reason = typeof err.reason === 'object' ? JSON.stringify(err.reason) : String(err.reason);
-    }
 
     // Log no stderr (sempre visível no Render)
     process.stderr.write(`\n---[CONNECTION ERROR] Tentativa ${attempt}/${MAX_RETRIES}---\n`);
     process.stderr.write(`Nome: ${errorDetails.name}\n`);
-    process.stderr.write(`Mensagem: ${errorDetails.message}\n`);
     process.stderr.write(`Código: ${errorDetails.code} (${errorDetails.codeName})\n`);
-    if (errorDetails.reason) {
-      process.stderr.write(`Razão: ${errorDetails.reason}\n`);
-    }
-    process.stderr.write(`Stack: ${errorDetails.stack}\n`);
     process.stderr.write('---[CONNECTION ERROR END]---\n\n');
 
     // Tenta logar via Winston também
@@ -342,14 +378,22 @@ async function connectWithRetry(attempt = 1) {
     });
 
     // Tenta reconexão periódica a cada 30s
-    setInterval(async () => {
+    reconnectInterval = setInterval(async () => {
+      if (reconnectInProgress || shuttingDown) return;
+      reconnectInProgress = true;
       process.stdout.write('[CHECKPOINT] Tentando reconexao ao MongoDB (periodica)...\n');
       try {
         await mongoose.connect(process.env.MONGO_URI);
-        process.stdout.write('[CHECKPOINT] Reconexao MongoDB bem-sucedida! Reinicializando servico...\n');
+        if (shuttingDown) return;
+        startBackgroundServices();
+        clearInterval(reconnectInterval);
+        reconnectInterval = undefined;
+        process.stdout.write('[CHECKPOINT] Reconexao MongoDB bem-sucedida; servicos de fundo iniciados.\n');
         logger.info('[INFRA] MongoDB reconectado com sucesso apos modo degraded.');
       } catch (reconnectErr) {
         process.stderr.write(`[CHECKPOINT] Reconexao periodica falhou: ${reconnectErr.message}\n`);
+      } finally {
+        reconnectInProgress = false;
       }
     }, 30000);
 
@@ -362,20 +406,8 @@ async function connectWithRetry(attempt = 1) {
   process.stdout.write('[CHECKPOINT] Conexao Mongoose OK! MongoDB conectado.\n');
   logger.info('[INFRA] MongoDB Atlas conectado com sucesso!');
   
-  // Dispara o loop assíncrono do background worker de vitalidade (Mente Coletiva)
-  process.stdout.write('[CHECKPOINT] Iniciando VitalityWatcher...\n');
-  expiryWatchers = startVitalityWatcher(io);
-  logger.info('[WORKER] Monitor de vitalidade (Mente Coletiva) iniciado!');
-  process.stdout.write('[CHECKPOINT] VitalityWatcher iniciado.\n');
-
-  // Cron: Limpeza diária de arquivos órfãos (todo dia às 3h da manhã)
-  process.stdout.write('[CHECKPOINT] Configurando cron job de limpeza...\n');
-  cron.schedule('0 3 * * *', async () => {
-    logger.info('[CRON] Iniciando limpeza de uploads orfaos...');
-    await cleanupOrphanFiles();
-  });
-  logger.info('[CRON] Agendador de limpeza de uploads configurado (diario, 03:00).');
-  process.stdout.write('[CHECKPOINT] Cron job configurado.\n');
+  // Start one time on normal startup; the degraded reconnect path calls this as well.
+  startBackgroundServices();
 
   // ============================================================
   // [CHECKPOINT 8] — Iniciando servidor HTTP
@@ -412,12 +444,21 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const handleGracefulShutdown = (signal) => {
+  shuttingDown = true;
   logger.info(`Sinal de encerramento [${signal}] recebido. Desligando com seguranca...`);
+
+  if (reconnectInterval) {
+    clearInterval(reconnectInterval);
+    reconnectInterval = undefined;
+  }
+  if (cleanupCronTask) {
+    cleanupCronTask.stop();
+    cleanupCronTask = undefined;
+  }
   
   // Limpa os processos cíclicos em background do monitor para liberar memória
   if (expiryWatchers) {
     if (expiryWatchers.interval) clearInterval(expiryWatchers.interval);
-    if (expiryWatchers.reminderInterval) clearInterval(expiryWatchers.reminderInterval);
   }
 
   // Fecha as portas do servidor HTTP para novas conexões recebidas

@@ -61,17 +61,20 @@ const errorHandler = (err, req, res, next) => {
   // ============================================================
 
   const logger = require('../utils/logger');
+  const isProduction = process.env.NODE_ENV === 'production';
+  const isServerError = statusCode >= 500;
   // Loga o erro completo para fins de depuração/observabilidade
-  logger.error(`[API ERROR] [${req.method}] ${req.originalUrl}`, {
-    message: err.message,
+  logger.error(`[API ERROR] [${req.method}] ${req.path}`, {
+    errorName: err.name,
+    message: isProduction && isServerError ? 'Internal server error' : err.message,
     statusCode,
-    stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
+    stack: !isProduction && process.env.NODE_ENV === 'development' ? err.stack : undefined
   });
 
   // Retorno padronizado em JSON para blindar a experiência do usuário
   return res.status(statusCode).json({
     success: false,
-    message,
+    message: isProduction && isServerError ? 'Ocorreu um erro interno no servidor.' : message,
     ...(errors && { errors }), // Só inclui a chave 'errors' no JSON se ela tiver dados (Mongoose Validation)
     // Sênior: O stack trace (linha exata onde o código quebrou) SÓ é exibido em ambiente local (development)
     // Em produção ele fica totalmente oculto para evitar engenharia reversa de atacantes

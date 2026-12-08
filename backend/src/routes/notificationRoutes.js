@@ -8,6 +8,7 @@ const express = require('express');
 const router = express.Router();
 const notificationController = require('../controllers/notificationController');
 const { protect } = require('../middlewares/authMiddleware');
+const { validateObjectIdParam } = require('../middlewares/validateObjectIdParam');
 
 // Sênior: Aplica o middleware de proteção globalmente para este roteador.
 // Evita redundância de código e garante que nenhuma rota nova fique desprotegida por esquecimento.
@@ -27,6 +28,6 @@ router.get('/count', notificationController.countUnread);
 router.patch('/read-all', notificationController.markAllAsRead);
 
 // PATCH /api/notifications/:id/read - Marcar uma notificação específica como lida
-router.patch('/:id/read', notificationController.markAsRead);
+router.patch('/:id/read', validateObjectIdParam('id', 'Notificacao'), notificationController.markAsRead);
 
 module.exports = router;

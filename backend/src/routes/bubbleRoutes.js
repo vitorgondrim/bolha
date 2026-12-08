@@ -7,12 +7,14 @@
 const express = require('express');
 const router = express.Router();
 const bubbleController = require('../controllers/bubbleController');
+const moderationController = require('../controllers/moderationController');
 
 // Importação Cirúrgica de Middlewares de Segurança e Sessão
 const { protect, optionalAuth } = require('../middlewares/authMiddleware');
 const { bubbleExistsAndAlive } = require('../middlewares/bubbleMiddleware');
 const { limits } = require('../middlewares/rateLimitPerUser');
-const { validateComment } = require('../middlewares/sanitizeInput');
+const { validateBubble, validateComment } = require('../middlewares/sanitizeInput');
+const { validateObjectIdParam } = require('../middlewares/validateObjectIdParam');
 
 // Sênior: Importamos os wrappers tratados do Multer para evitar quebras brutas de disco
 const { uploadBubbleMedia } = require('../middlewares/uploadMiddleware');
@@ -32,7 +34,7 @@ router.get('/leaked', optionalAuth, bubbleController.getLeakedBubbles);
 // ============================================================
 
 // Criar Bolha: Rate Limiter -> Processamento de arquivo seguro com tratamento -> Validação -> Controller
-router.post('/', protect, limits.bubbleCreation, uploadBubbleMedia, bubbleController.createBubble);
+router.post('/', protect, limits.bubbleCreation, uploadBubbleMedia, validateBubble, bubbleController.createBubble);
 
 // Minhas Bolhas: Histórico de bolhas do próprio usuário (vivas e estouradas de até 7 dias)
 router.get('/my', protect, bubbleController.getMyBubbles);
@@ -49,10 +51,20 @@ router.get('/following', protect, bubbleController.getFollowingFeed);
 // ============================================================
 
 // Histórico Público de um Usuário: Permite ver as bolhas ativas de terceiros
-router.get('/user/:userId', optionalAuth, bubbleController.getUserBubbles);
+router.get('/user/:userId', validateObjectIdParam('userId', 'Usuário'), optionalAuth, bubbleController.getUserBubbles);
 
-// Detalhe de uma Bolha específica: Traz a bolha e seus comentários embutidos
-router.get('/:id', optionalAuth, bubbleController.getBubbleById);
+// Comentários em páginas: evita carregar todo o histórico junto com cada bolha.
+router.get('/:id/comments', validateObjectIdParam('id', 'Bolha'), optionalAuth, bubbleController.getBubbleComments);
+router.post(
+  '/:id/reports',
+  protect,
+  limits.report,
+  validateObjectIdParam('id', 'Bolha'),
+  moderationController.createContentReport
+);
+
+// Detalhe de uma Bolha específica: Traz a bolha e a página mais recente de comentários.
+router.get('/:id', validateObjectIdParam('id', 'Bolha'), optionalAuth, bubbleController.getBubbleById);
 
 // Exclusão de uma Bolha: Verifica se ela existe/está viva e deixa o controller validar o dono
 router.delete('/:id', protect, bubbleExistsAndAlive, bubbleController.deleteBubble);

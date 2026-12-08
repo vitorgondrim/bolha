@@ -8,6 +8,10 @@
 const multer = require('multer');
 const path = require('path');
 const cloudinary = require('cloudinary').v2;
+const {
+  isGifProfileImageFile,
+  hasActiveProfileVerification,
+} = require('../services/profileMediaPolicy');
 
 // ============================================================
 // CONFIGURAÇÃO DO CLOUDINARY
@@ -122,7 +126,7 @@ const rollbackCloudinaryUpload = async (publicId) => {
 // Traduz falhas do Multer e Cloudinary para respostas limpas
 // Pipeline resiliente com rollback de arquivos órfãos
 // ============================================================
-const handleSingleUpload = (fieldName, folder) => {
+const handleSingleUpload = (fieldName, folder, { requireVerificationForGif = false } = {}) => {
   const uploadMiddleware = uploadConfig.single(fieldName);
 
   return (req, res, next) => {
@@ -152,6 +156,20 @@ const handleSingleUpload = (fieldName, folder) => {
 
       // Se não veio arquivo, segue o fluxo normal
       if (!req.file) return next();
+
+      if (requireVerificationForGif && isGifProfileImageFile(req.file)) {
+        try {
+          const isVerified = await hasActiveProfileVerification(req.user._id);
+          if (!isVerified) {
+            return res.status(403).json({
+              message: 'GIFs animados no perfil são exclusivos de contas verificadas.',
+              code: 'GIF_REQUIRES_VERIFICATION',
+            });
+          }
+        } catch (verificationError) {
+          return next(verificationError);
+        }
+      }
 
       // ─── FASE 2: Upload para Cloudinary ──────────────────────────
       let cloudinaryResult;
@@ -201,9 +219,9 @@ const handleSingleUpload = (fieldName, folder) => {
 
 module.exports = {
   // uploadAvatar: para avatares de usuário (pasta "avatars")
-  uploadAvatar: handleSingleUpload('avatar', 'avatars'),
+  uploadAvatar: handleSingleUpload('avatar', 'avatars', { requireVerificationForGif: true }),
   // uploadCover: para capas de bubbles e de usuário (pasta "covers")
-  uploadCover: handleSingleUpload('cover', 'covers'),
+  uploadCover: handleSingleUpload('cover', 'covers', { requireVerificationForGif: true }),
   // uploadBubbleMedia: para mídia de bolhas (campo "media", pasta "bubbles")
   // CORREÇÃO: Antes estava usando uploadCover para bolhas, que esperava campo 'cover'.
   uploadBubbleMedia: handleSingleUpload('media', 'bubbles'),

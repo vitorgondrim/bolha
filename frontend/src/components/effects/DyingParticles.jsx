@@ -80,7 +80,7 @@ const generateParticles = (bubbleId, vitality) => {
  * Renderiza partículas de desintegração.
  * Só aparece quando vitality < 0.15 (estado dying iminente).
  */
-export default function DyingParticles({ bubbleId, vitality = 0, colorRgb = '255, 45, 85' }) {
+export default function DyingParticles({ bubbleId, vitality = 0 }) {
   const particles = useMemo(
     () => (vitality < 0.15 ? generateParticles(bubbleId, vitality) : []),
     [bubbleId, vitality]

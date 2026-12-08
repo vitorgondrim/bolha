@@ -11,6 +11,7 @@ export default function BubbleComments({ bubble, showComments, showCommentForm, 
   const navigate = useNavigate();
   const [commentText, setCommentText] = useState('');
   const comments = useMemo(() => bubble?.comments || [], [bubble?.comments]);
+  const commentCount = bubble?.commentsCount ?? comments.length;
   const latestComments = useMemo(() => [...comments].reverse().slice(0, 2), [comments]);
 
   const handleCommentSubmit = async (event) => {
@@ -24,7 +25,7 @@ export default function BubbleComments({ bubble, showComments, showCommentForm, 
   if (!showComments) {
     return (
       <div className="rounded-2xl bg-slate-950/30 border border-slate-800/40 p-3 text-xs text-slate-400 hover:bg-slate-950/50 transition">
-        {comments.length} comentário(s) · Clique para inspecionar bolha
+        {commentCount} comentário(s) · Clique para inspecionar bolha
       </div>
     );
   }
@@ -33,11 +34,13 @@ export default function BubbleComments({ bubble, showComments, showCommentForm, 
     <div className="rounded-2xl bg-slate-950/40 border border-slate-800/60 p-4">
       <div className="flex items-center justify-between mb-3 border-b border-slate-800/60 pb-2">
         <div className="text-xs uppercase tracking-wider text-slate-400 font-medium">💬 Discussão</div>
-        <div className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md">{comments.length}</div>
+        <div className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md">{commentCount}</div>
       </div>
 
-      {comments.length === 0 ? (
+      {commentCount === 0 ? (
         <div className="text-slate-500 text-xs italic py-2">Nenhum sopro de voz por aqui ainda...</div>
+      ) : comments.length === 0 ? (
+        <div className="text-slate-500 text-xs italic py-2">Abra a bolha para ler os comentários.</div>
       ) : (
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
           {latestComments.map((comment) => (

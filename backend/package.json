@@ -7,12 +7,15 @@
   "author": "Vitor",
   "license": "MIT",
   "engines": {
-    "node": ">=18.0.0 <23.0.0"
+    "node": ">=20.19.0 <27.0.0"
   },
   "scripts": {
     "build": "echo 'No build step required'",
-    "start": "NODE_ENV=production node src/server.js",
+    "start": "cross-env NODE_ENV=production node src/server.js",
     "dev": "cross-env NODE_ENV=development nodemon src/server.js",
+    "migrate:bubbles": "node scripts/migrateBubbleSchema.js",
+    "migrate:topic-vectors": "node scripts/migrateTopicVectors.js",
+    "migrate:notification-privacy": "node scripts/migrateNotificationPrivacy.js",
     "test": "vitest run --config vitest.config.js",
     "test:run": "vitest run --config vitest.config.js",
     "test:watch": "vitest --config vitest.config.js",
@@ -34,6 +37,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^7.5.1",
+    "express-session": "^1.19.0",
     "express-validator": "^7.3.2",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
@@ -42,6 +46,7 @@
     "node-cron": "^4.2.1",
     "rate-limit-mongo": "^2.3.2",
     "socket.io": "^4.8.3",
+    "validator": "^13.15.35",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "zod": "^4.4.3"
@@ -50,8 +55,8 @@
     "cross-env": "^10.1.0",
     "mongodb-memory-server": "^10.4.3",
     "nodemon": "^3.1.14",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.2.2",
     "vitest": "^2.1.9"
   }
 }
-

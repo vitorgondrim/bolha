@@ -25,12 +25,6 @@ const lerpColor = (c1, c2, t) => {
  * Interpolação com easing — suaviza a transição cromática
  * Usa ease-in-out cúbico para não ter bordas visíveis
  */
-const easeInOutCubic = (t) => {
-  return t < 0.5
-    ? 4 * t * t * t
-    : 1 - Math.pow(-2 * t + 2, 3) / 2;
-};
-
 /**
  * Obtém a cor da vitalidade de forma contínua.
  * 
@@ -50,7 +44,6 @@ export const getVitalityColor = (vitality, hasLeaked = false) => {
     };
   }
 
-  const t = easeInOutCubic(Math.max(0, Math.min(1, vitality)));
   let rgb;
   let label;
 

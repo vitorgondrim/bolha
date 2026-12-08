@@ -76,7 +76,8 @@ const httpLoggerMiddleware = (req, res, next) => {
       type: 'HTTP',
       requestId: req.requestId,
       method: req.method,
-      url: req.originalUrl,
+      // Query strings can contain OAuth authorization codes and state values.
+      url: req.path,
       status: res.statusCode,
       duration: `${duration}ms`,
       userId: req.user?._id?.toString() || 'anonymous',

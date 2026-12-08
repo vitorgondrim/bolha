@@ -130,9 +130,6 @@ process.exit = function (code) {
 // ============================================================
 // MONITORAMENTO DE DNS
 // ============================================================
-// O server.js atual faz dns.setServers(['8.8.8.8']) no topo.
-// Vamos monitorar se isso causa erro.
-
 try {
   const dns = require('dns');
   const currentServers = dns.getServers();

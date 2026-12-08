@@ -6,7 +6,7 @@
 // ============================================================
 
 import { useEffect, useCallback, useRef } from 'react';
-import { useSocket } from '../contexts/SocketContext';
+import useSocket from './useSocket';
 
 /**
  * Hook que gerencia a inscrição em eventos real-time de uma bolha específica.
@@ -25,6 +25,8 @@ import { useSocket } from '../contexts/SocketContext';
  * @param {Function} handlers.onBubbleDeleted - Chamado em 'bubble_deleted'
  * @param {Function} handlers.onBubbleLeaked - Chamado em 'bubble_leaked'
  * @param {Function} handlers.onNewChildBubble - Chamado em 'new_child_bubble'
+ * @param {Function} handlers.onBubblePromoted - Chamado em 'bubble_promoted'
+ * @param {Function} handlers.onBubbleDied - Chamado em 'bubble_died'
  */
 export function useBubbleEvents(bubbleId, handlers = {}) {
   const { socket, joinBubble, leaveBubble } = useSocket();
@@ -49,6 +51,8 @@ export function useBubbleEvents(bubbleId, handlers = {}) {
       { event: 'bubble_deleted', handler: (data) => handlersRef.current.onBubbleDeleted?.(data) },
       { event: 'bubble_leaked', handler: (data) => handlersRef.current.onBubbleLeaked?.(data) },
       { event: 'new_child_bubble', handler: (data) => handlersRef.current.onNewChildBubble?.(data) },
+      { event: 'bubble_promoted', handler: (data) => handlersRef.current.onBubblePromoted?.(data) },
+      { event: 'bubble_died', handler: (data) => handlersRef.current.onBubbleDied?.(data) },
     ];
 
     // Registra todos os listeners e coleta funções de cleanup
@@ -67,12 +71,15 @@ export function useBubbleEvents(bubbleId, handlers = {}) {
 
     // Entra na sala da bolha
     joinBubble(bubbleId);
+    const rejoinBubble = () => joinBubble(bubbleId);
+    socket.on('connect', rejoinBubble);
 
     // Registra listeners
     const cleanup = registerListeners();
 
     // Cleanup: remove listeners explicitamente e sai da sala
     return () => {
+      socket.off('connect', rejoinBubble);
       cleanup?.();
       leaveBubble(bubbleId);
     };

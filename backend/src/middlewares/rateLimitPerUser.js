@@ -6,14 +6,44 @@
 
 const rateLimit = require('express-rate-limit');
 const MongoStore = require('rate-limit-mongo');
+const mongoose = require('mongoose');
 const logger = require('../utils/logger');
 
-// Sênior: Validação da URI do banco. O limiter precisa gravar os estados de forma centralizada.
-const MONGO_URI = process.env.MONGO_URI || process.env.DATABASE_URL;
-if (!MONGO_URI) {
-  logger.error('ERRO CRITICO: MONGO_URI nao configurada. O Rate Limiter centralizado falhou.');
-  process.exit(1);
-}
+const callbackify = (callback, operation) => {
+  Promise.resolve()
+    .then(operation)
+    .then((result) => callback(null, result), callback);
+};
+
+const createCollectionAdapter = (collectionName) => {
+  const getCollection = () => {
+    const database = mongoose.connection.db;
+    if (!database) {
+      throw new Error('MongoDB ainda nao esta conectado para o rate limiter.');
+    }
+    return database.collection(collectionName);
+  };
+
+  // rate-limit-mongo v2 expects callbacks; adapt the shared modern MongoDB driver collection.
+  return {
+    createIndex: (keys, options, callback) =>
+      callbackify(callback, () => getCollection().createIndex(keys, options)),
+    findOneAndUpdate: (filter, update, options, callback) =>
+      callbackify(callback, () => getCollection().findOneAndUpdate(filter, update, {
+        ...options,
+        includeResultMetadata: true,
+      })),
+    deleteOne: (filter, callback) =>
+      callbackify(callback, () => getCollection().deleteOne(filter)),
+  };
+};
+
+const createMongoStore = ({ collectionName, expireTimeMs }) => new MongoStore({
+  collectionName,
+  collection: createCollectionAdapter(collectionName),
+  expireTimeMs,
+  errorHandler: (err) => logger.error('Falha no Store do Rate Limiter:', { error: err.message }),
+});
 
 /**
  * Fábrica Sênior de Rate Limiters baseados em Estado Centralizado (MongoDB).
@@ -37,13 +67,8 @@ const createUserRateLimiter = (options = {}) => {
     legacyHeaders: false,  // Desativa os headers antigos 'X-RateLimit-*'
     message: { status: 429, message },
     
-    // Sênior: Armazenamento centralizado no MongoDB para consistência multi-servidor
-    store: new MongoStore({
-      uri: MONGO_URI,
-      expireTimeMs: windowMs,
-      collectionName: 'rate_limits', // Cria uma tabela leve dedicada no Mongo Atlas
-      errorHandler: (err) => logger.error('Falha no Store do Rate Limiter:', { error: err.message })
-    }),
+    // Armazenamento centralizado na conexão MongoDB já inicializada pela aplicação.
+    store: createMongoStore({ collectionName: 'rate_limits', expireTimeMs: windowMs }),
 
     // Identificador Inteligente: Identifica o ator da requisição
     keyGenerator: (req) => {
@@ -81,6 +106,13 @@ const limits = {
   
   // Follow: 20/min. Bloqueia bots de "follow/unfollow" em massa.
   follow: createUserRateLimiter({ windowMs: 60 * 1000, max: 20 }),
+
+  // Report: limita denúncias repetidas sem impedir que usuários relatem abusos reais.
+  report: createUserRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Você enviou muitas denúncias. Aguarde um pouco antes de tentar novamente.',
+  }),
   
   // Autenticação: Ataques de força bruta são barrados agressivamente aqui.
   // 5 tentativas erradas bloqueiam o par IP/Identificador por 15 minutos.
@@ -91,14 +123,13 @@ const limits = {
     legacyHeaders: false,
     message: { status: 429, message: 'Muitas tentativas de login malsucedidas. Bloqueado por segurança por 15 minutos.' },
     skipSuccessfulRequests: true, // Se o usuário acertar a senha, ele não gasta esse limite.
-    store: new MongoStore({
-      uri: MONGO_URI,
+    store: createMongoStore({
+      collectionName: 'auth_rate_limits',
       expireTimeMs: 15 * 60 * 1000,
-      collectionName: 'auth_rate_limits'
     }),
     keyGenerator: (req) => req.body.email?.trim().toLowerCase() || req.ip, // Trava no email digitado! Ataque direcionado cai aqui.
     validate: { xForwardedForHeader: true },
   })
 };
 
-module.exports = { createUserRateLimiter, limits };
+module.exports = { createMongoStore, createUserRateLimiter, limits };

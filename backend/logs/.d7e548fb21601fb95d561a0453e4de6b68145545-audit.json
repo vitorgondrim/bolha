@@ -6,24 +6,44 @@
     "auditLog": "logs\\.d7e548fb21601fb95d561a0453e4de6b68145545-audit.json",
     "files": [
         {
-            "date": 1781322291537,
-            "name": "logs\\app-2026-06-13.log",
-            "hash": "1fa5edbeb4dd13e47784e43d8a2e76d13c71588410139d01251e5b72cf17e95b"
+            "date": 1794720081630,
+            "name": "logs\\app-2026-11-15.log",
+            "hash": "332a3dc6faeada5ee110d874c5187a1818923144dcf095b2bf16aa147188dd4a"
         },
         {
-            "date": 1781406015728,
-            "name": "logs\\app-2026-06-14.log",
-            "hash": "12385b0de75bef4d54448c8799f24b79d9b30d24b8e28ef75327b28733e478c9"
+            "date": 1795226787735,
+            "name": "logs\\app-2026-11-20.log",
+            "hash": "635ad9d369b9693a0d3ced999d4e9b73d0fca22ce23a81f90ed3383d15913b1e"
         },
         {
-            "date": 1781564364118,
-            "name": "logs\\app-2026-06-15.log",
-            "hash": "7b128dfec94956c327a35fc7de1512a116a25d434191fe00edf9266522fd7a88"
+            "date": 1796136188466,
+            "name": "logs\\app-2026-12-01.log",
+            "hash": "04ed2d5e1755e8e88cab5d4c8638b39021ea04cd926a484538042231eb63a7a3"
         },
         {
-            "date": 1781578826014,
-            "name": "logs\\app-2026-06-16.log",
-            "hash": "137c61cdbe4ad1331334fe8b79743d4cc4d46ef380478a982f446d1ec03bf177"
+            "date": 1796180454854,
+            "name": "logs\\app-2026-12-02.log",
+            "hash": "032e2a909f99d174d89a1c64c8044af8398de44c94ffafa242a9e3fa5569b372"
+        },
+        {
+            "date": 1796513662677,
+            "name": "logs\\app-2026-12-05.log",
+            "hash": "2efd785439217557c6b9baee615a318b45c45534eff42bbaf7bea584ffa83382"
+        },
+        {
+            "date": 1796543380415,
+            "name": "logs\\app-2026-12-06.log",
+            "hash": "ac78483649be567fbce10d9c9f0338ede6a22de061a23eb882af25ad248a4c68"
+        },
+        {
+            "date": 1796612441370,
+            "name": "logs\\app-2026-12-07.log",
+            "hash": "382f7ef39398c4830baec13c813e013ff9e0cff1f8af4edda6b742bf44a426e8"
+        },
+        {
+            "date": 1796741450586,
+            "name": "logs\\app-2026-12-08.log",
+            "hash": "4cf9863bd39ee3d423e422b46729ed1dd6b09d52a0495331bf7b65f2044ce9ec"
         }
     ],
     "hashType": "sha256"

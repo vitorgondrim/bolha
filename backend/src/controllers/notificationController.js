@@ -5,6 +5,7 @@
 // ============================================================
 
 const Notification = require('../models/Notification');
+const { formatNotificationForViewer } = require('../utils/notificationPrivacy');
 
 // ============================================================
 // 1. LISTAR NOTIFICAÇÕES (Otimizado com Lean, Projeção e Higienização)
@@ -29,22 +30,7 @@ exports.getNotifications = async (req, res, next) => {
 
     // Tratamento Sênior de Privacidade: Se a bolha de origem era anônima, 
     // higienizamos o sender em tempo de execução para blindar a identidade do autor.
-    const sanitizedNotifications = notifications.map(notification => {
-      if (notification.bubbleId?.isAnonymous) {
-        return {
-          ...notification,
-          sender: { username: 'Anônimo' }
-        };
-      }
-      // Se o usuário foi deletado da plataforma, evita quebrar o front com valores nulos
-      if (!notification.sender) {
-        return {
-          ...notification,
-          sender: { username: 'Usuário Inativo' }
-        };
-      }
-      return notification;
-    });
+    const sanitizedNotifications = notifications.map(formatNotificationForViewer);
 
     const total = await Notification.countDocuments(query);
 

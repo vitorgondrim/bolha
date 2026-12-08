@@ -39,7 +39,7 @@ const fetchBubbles = async ({ pageParam = 1 }) => {
  *   - isFetchingNextPage: true durante carregamento de próxima página
  *   - ref: ref para o elemento sentinel (último item + 1)
  */
-export function useBubbles() {
+export function useBubbles({ autoLoad = true } = {}) {
   const queryClient = useQueryClient();
   const { ref, inView } = useInView({
     threshold: 0.1,
@@ -70,10 +70,10 @@ export function useBubbles() {
 
   // Dispara fetch da próxima página quando o sentinel entra na viewport
   useEffect(() => {
-    if (inView && hasNextPage && !isFetchingNextPage) {
+    if (autoLoad && inView && hasNextPage && !isFetchingNextPage) {
       fetchNextPage();
     }
-  }, [inView, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [autoLoad, inView, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // 🔥 Achata todas as páginas em um array único de bolhas
   const bubbles = data?.pages.flatMap((page) => page.bubbles ?? []) ?? [];

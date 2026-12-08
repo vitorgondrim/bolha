@@ -12,6 +12,27 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
 const logger = require('../src/utils/logger');
+const { buildSubjectVector } = require('../src/utils/topicMatching');
+
+const DEFAULT_MAX_OXYGEN = 100;
+const DEFAULT_OXYGEN_DECAY_RATE = 4.1667;
+
+const resolveLegacyVitality = (bubble, now = Date.now()) => {
+  const maxOxygen = Math.min(1000, Math.max(1, bubble.maxOxygen ?? DEFAULT_MAX_OXYGEN));
+  const oxygenDecayRate = Math.min(50, Math.max(0.5, bubble.oxygenDecayRate ?? DEFAULT_OXYGEN_DECAY_RATE));
+  const fallbackExpiry = bubble.createdAt
+    ? new Date(bubble.createdAt).getTime() + 24 * 60 * 60 * 1000
+    : now + 24 * 60 * 60 * 1000;
+  const savedExpiry = bubble.expiresAt ? new Date(bubble.expiresAt).getTime() : fallbackExpiry;
+  const expiresAt = Number.isFinite(savedExpiry) ? savedExpiry : fallbackExpiry;
+  const remainingHours = Math.max(0, (expiresAt - now) / (60 * 60 * 1000));
+
+  return {
+    maxOxygen,
+    oxygenDecayRate,
+    oxygenLevel: Math.min(maxOxygen, remainingHours * oxygenDecayRate),
+  };
+};
 
 // Schema inline para evitar dependência do modelo (pode estar desatualizado)
 const bubbleMigrationSchema = new mongoose.Schema({}, { strict: false, collection: 'bubbles' });
@@ -27,17 +48,18 @@ const migrateBubbles = async () => {
 
     let totalProcessed = 0;
     let totalUpdated = 0;
-    let hasMore = true;
+    let lastProcessedId = null;
 
-    while (hasMore) {
+    while (true) {
+      const filter = lastProcessedId ? { _id: { $gt: lastProcessedId } } : {};
       const bubbles = await BubbleMigration
-        .find({})
+        .find(filter)
+        .select('_id parentBubble depthLevel commentsCount comments inheritanceChain isOrphan promotedFromChild expiresAt createdAt oxygenLevel maxOxygen oxygenDecayRate lastOxygenDecayCheck oxygenInjections gravityCenter hasLeaked diedAt subjectVector childrenBubbles title subject')
+        .sort({ _id: 1 })
         .limit(MIGRATION_BATCH_SIZE)
-        .skip(totalProcessed)
         .lean();
 
       if (bubbles.length === 0) {
-        hasMore = false;
         break;
       }
 
@@ -45,18 +67,14 @@ const migrateBubbles = async () => {
 
       for (const bubble of bubbles) {
         const updates = {};
+        const vitality = resolveLegacyVitality(bubble);
 
         // 1. parentBubbleAuthor — preencher se parentBubble existir
         if (bubble.parentBubble && !bubble.parentBubbleAuthor) {
           updates.parentBubbleAuthor = null; // será populado depois, se necessário
         }
 
-        // 2. childrenBubbles — array vazio por padrão
-        if (!bubble.childrenBubbles) {
-          updates.childrenBubbles = [];
-        }
-
-        // 3. depthLevel — 0 se for raiz, 1+ se tiver parentBubble
+        // 2. depthLevel — 0 se for raiz, 1+ se tiver parentBubble
         if (bubble.depthLevel === undefined) {
           if (bubble.parentBubble) {
             // Tenta descobrir a profundidade procurando o pai
@@ -67,87 +85,79 @@ const migrateBubbles = async () => {
           }
         }
 
-        // 4. inheritanceChain
+        if (bubble.commentsCount === undefined || bubble.commentsCount === null) {
+          updates.commentsCount = bubble.comments?.length || 0;
+        }
+
+        // 3. inheritanceChain
         if (!bubble.inheritanceChain) {
           updates.inheritanceChain = [];
         }
 
-        // 5. isOrphan
+        // 4. isOrphan
         if (bubble.isOrphan === undefined) {
           updates.isOrphan = false;
         }
 
-        // 6. promotedFromChild
+        // 5. promotedFromChild
         if (bubble.promotedFromChild === undefined) {
           updates.promotedFromChild = false;
         }
 
-        // 7. oxygenLevel — conserva o estado atual via expiresAt
+        // 6. oxygenLevel — preserva a validade já gravada no documento
         if (bubble.oxygenLevel === undefined) {
-          const now = Date.now();
-          const expiresAt = bubble.expiresAt ? new Date(bubble.expiresAt).getTime() : (now + 24 * 60 * 60 * 1000);
-          const totalLifetime = 24 * 60 * 60 * 1000; // 24h em ms
-          const elapsed = now - (bubble.createdAt ? new Date(bubble.createdAt).getTime() : now);
-          const remaining = Math.max(0, totalLifetime - elapsed);
-          const oxygenPct = Math.round((remaining / totalLifetime) * 100);
-          updates.oxygenLevel = Math.max(0, Math.min(100, oxygenPct));
+          updates.oxygenLevel = vitality.oxygenLevel;
         }
 
-        // 8. maxOxygen
+        // 7. maxOxygen
         if (bubble.maxOxygen === undefined) {
-          updates.maxOxygen = 100;
+          updates.maxOxygen = vitality.maxOxygen;
         }
 
-        // 9. oxygenDecayRate
+        // 8. oxygenDecayRate
         if (bubble.oxygenDecayRate === undefined) {
-          updates.oxygenDecayRate = 4.1667; // 100 / 24h
+          updates.oxygenDecayRate = vitality.oxygenDecayRate;
         }
 
-        // 10. lastOxygenDecayCheck
+        // 9. lastOxygenDecayCheck
         if (!bubble.lastOxygenDecayCheck) {
           updates.lastOxygenDecayCheck = new Date();
         }
 
-        // 11. oxygenInjections
+        // 10. oxygenInjections
         if (!bubble.oxygenInjections) {
           updates.oxygenInjections = [];
         }
 
-        // 12. gravityCenter
+        // 11. gravityCenter
         if (!bubble.gravityCenter) {
           updates.gravityCenter = { x: 0, y: 0 };
         }
 
-        // 13. subjectVector
-        if (!bubble.subjectVector) {
-          // Deriva um vetor inicial a partir do subject/title
-          const keywords = [];
-          if (bubble.subject && bubble.subject !== 'Geral') {
-            keywords.push({ keyword: bubble.subject.toLowerCase(), weight: 1.0 });
-          }
-          if (bubble.title) {
-            const titleWords = bubble.title
-              .toLowerCase()
-              .split(/\s+/)
-              .filter(w => w.length > 3)
-              .slice(0, 5);
-            const seen = new Set();
-            for (const word of titleWords) {
-              if (!seen.has(word)) {
-                seen.add(word);
-                keywords.push({ keyword: word, weight: 0.5 });
-              }
-            }
-          }
-          updates.subjectVector = keywords;
+        if (bubble.hasLeaked === undefined) updates.hasLeaked = false;
+        if (bubble.diedAt === undefined) {
+          updates.diedAt = bubble.expiresAt && new Date(bubble.expiresAt) <= new Date()
+            ? new Date(bubble.expiresAt)
+            : null;
         }
 
-        // Só cria operação se houver atualizações pendentes
-        if (Object.keys(updates).length > 0) {
+        // 12. subjectVector
+        if (!Array.isArray(bubble.subjectVector) || bubble.subjectVector.length === 0) {
+          updates.subjectVector = buildSubjectVector(bubble);
+        }
+
+        const unset = bubble.childrenBubbles === undefined ? null : { childrenBubbles: '' };
+
+        // Remove o array legado e aplica apenas atualizações pendentes.
+        if (Object.keys(updates).length > 0 || unset) {
+          const update = {};
+          if (Object.keys(updates).length > 0) update.$set = updates;
+          if (unset) update.$unset = unset;
+
           bulkOps.push({
             updateOne: {
               filter: { _id: bubble._id },
-              update: { $set: updates }
+              update
             }
           });
         }
@@ -160,6 +170,7 @@ const migrateBubbles = async () => {
       }
 
       totalProcessed += bubbles.length;
+      lastProcessedId = bubbles[bubbles.length - 1]._id;
       logger.info(`Progresso: ${totalProcessed} bolhas verificadas.`);
     }
 
@@ -175,4 +186,6 @@ const migrateBubbles = async () => {
   }
 };
 
-migrateBubbles();
+if (require.main === module) migrateBubbles();
+
+module.exports = { migrateBubbles, resolveLegacyVitality };

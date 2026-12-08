@@ -28,7 +28,7 @@ const envApiBaseUrl = typeof import.meta.env.VITE_API_BASE_URL === 'string'
   ? import.meta.env.VITE_API_BASE_URL.trim()
   : '';
 
-const rawApiBaseUrl = envApiBaseUrl || (import.meta.env.DEV ? 'http://127.0.0.1:5000/api' : null);
+const rawApiBaseUrl = envApiBaseUrl || (import.meta.env.DEV ? 'http://localhost:5000/api' : null);
 
 if (import.meta.env.PROD && !rawApiBaseUrl) {
   throw new Error(
@@ -62,6 +62,20 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// Axios serializa FormData como JSON se o cabeçalho global de JSON continuar
+// ativo. Deixe o navegador definir multipart/form-data e o boundary do arquivo.
+api.interceptors.request.use((config) => {
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    if (typeof config.headers?.delete === 'function') {
+      config.headers.delete('Content-Type');
+    } else if (config.headers) {
+      delete config.headers['Content-Type'];
+      delete config.headers['content-type'];
+    }
+  }
+  return config;
 });
 
 // ============================================================
@@ -103,6 +117,7 @@ api.interceptors.response.use(
     const refreshEndpoint = '/auth/refresh-token';
     const originalRequestUrl = String(originalRequest?.url || '');
     const isRefreshRequest = originalRequestUrl.includes(refreshEndpoint);
+    const isCredentialRequest = /(?:^|\/)auth\/(?:login|register)(?:[?#]|$)/.test(originalRequestUrl);
 
     // Só tenta refresh se:
     // - Erro for 401 (não autorizado)
@@ -117,6 +132,7 @@ api.interceptors.response.use(
     if (
       error.response?.status === 401 &&
       !isRefreshRequest &&
+      !isCredentialRequest &&
       !originalRequest._retry
     ) {
       // Se já está refrescando, entra na fila
@@ -148,7 +164,8 @@ api.interceptors.response.use(
 
         // Limpa o estado local e redireciona
         localStorage.removeItem('@Bolha:user');
-        window.location.href = '/login';
+        const isAuthPage = ['/login', '/register'].includes(window.location.pathname);
+        if (!isAuthPage) window.location.replace('/login');
 
         return Promise.reject(refreshError);
       } finally {

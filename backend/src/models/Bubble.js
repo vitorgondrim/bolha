@@ -23,13 +23,24 @@ const commentSchema = new mongoose.Schema({
     trim: true,
     maxlength: 280
   },
+  isHiddenByModeration: {
+    type: Boolean,
+    default: false,
+  },
+  hiddenAt: {
+    type: Date,
+    default: null,
+  },
+  hiddenBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
   createdAt: { 
     type: Date, 
     default: Date.now 
   }
 });
-
-commentSchema.index({ author: 1 });
 
 // ============================================================
 // SUB-SCHEMA: REGISTRO DE HERANÇA (Promoção)
@@ -100,7 +111,7 @@ const bubbleSchema = new mongoose.Schema({
   subject: {
     type: String,
     trim: true,
-    maxlength: 30,
+    maxlength: 80,
     default: 'Geral',
   },
   content: {
@@ -116,7 +127,7 @@ const bubbleSchema = new mongoose.Schema({
   },
   mediaType: {
     type: String,
-    enum: ['image', 'gif', 'video', null],
+    enum: ['image', 'gif', null],
     default: null,
   },
   author: {
@@ -128,10 +139,26 @@ const bubbleSchema = new mongoose.Schema({
     type: Date,
     default: () => new Date(Date.now() + 24 * 60 * 60 * 1000),
   },
+  cycleStartedAt: {
+    type: Date,
+    default: null,
+  },
+  cycleExpiresAt: {
+    type: Date,
+    default: null,
+  },
   likes: [{ 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User' 
   }],
+  poppedBy: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+  }],
+  popCount: {
+    type: Number,
+    default: 0,
+  },
   dislikes: [{ 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User' 
@@ -141,6 +168,22 @@ const bubbleSchema = new mongoose.Schema({
     ref: 'User' 
   }],
   comments: [commentSchema],
+  commentsCount: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  hiddenCommentsCount: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  lastCommentAtByAuthor: {
+    type: Map,
+    of: Date,
+    default: undefined,
+    select: false,
+  },
   isAnonymous: { 
     type: Boolean, 
     default: false 
@@ -150,9 +193,41 @@ const bubbleSchema = new mongoose.Schema({
     ref: 'Bubble', 
     default: null 
   },
+  topicGroupId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Bubble',
+    default: null,
+  },
   hasLeaked: { 
     type: Boolean, 
     default: false 
+  },
+  leakAudienceWavesSent: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 5,
+  },
+  lastLeakAudienceWaveAt: {
+    type: Date,
+    default: null,
+  },
+  diedAt: {
+    type: Date,
+    default: null,
+  },
+  isHiddenByModeration: {
+    type: Boolean,
+    default: false,
+  },
+  hiddenAt: {
+    type: Date,
+    default: null,
+  },
+  hiddenBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
   },
 
   // ============================================================
@@ -163,10 +238,6 @@ const bubbleSchema = new mongoose.Schema({
     ref: 'User',
     default: null,
   },
-  childrenBubbles: [{
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'Bubble',
-  }],
   depthLevel: {
     type: Number,
     default: 0,
@@ -191,7 +262,7 @@ const bubbleSchema = new mongoose.Schema({
   // ============================================================
   oxygenLevel: {
     type: Number,
-    default: 100,
+    default: 50,
     min: 0,
     max: 1000,
   },
@@ -203,7 +274,7 @@ const bubbleSchema = new mongoose.Schema({
   },
   oxygenDecayRate: {
     type: Number,
-    default: 4.1667,
+    default: 2.0833333333,
     min: 0.5,
     max: 50,
   },
@@ -240,7 +311,9 @@ const bubbleSchema = new mongoose.Schema({
 bubbleSchema.virtual('likeCount').get(function() { return this.likes?.length || 0; });
 bubbleSchema.virtual('dislikeCount').get(function() { return this.dislikes?.length || 0; });
 bubbleSchema.virtual('soproCount').get(function() { return this.sopros?.length || 0; });
-bubbleSchema.virtual('commentCount').get(function() { return this.comments?.length || 0; });
+bubbleSchema.virtual('commentCount').get(function() {
+  return this.commentsCount ?? this.comments?.length ?? 0;
+});
 bubbleSchema.virtual('oxygenPercentage').get(function() {
   if (!this.maxOxygen || this.maxOxygen <= 0) return 0;
   return Math.round((this.oxygenLevel / this.maxOxygen) * 100);
@@ -249,7 +322,7 @@ bubbleSchema.virtual('isCritical').get(function() {
   return this.oxygenPercentage <= 15;
 });
 bubbleSchema.virtual('isDead').get(function() {
-  return this.oxygenLevel <= 0;
+  return Boolean(this.diedAt) || this.oxygenLevel <= 0;
 });
 
 // ============================================================
@@ -269,14 +342,16 @@ bubbleSchema.index({ author: 1, expiresAt: 1 });
 
 // Índice composto para filtragem por Categoria/Assunto no Feed
 bubbleSchema.index({ subject: 1, expiresAt: 1 });
+bubbleSchema.index({ cycleExpiresAt: 1, topicGroupId: 1 });
 
 // Índice de similaridade temática
-bubbleSchema.index({ subjectVector: 1 });
+bubbleSchema.index({ 'subjectVector.keyword': 1, parentBubble: 1, expiresAt: 1 });
+bubbleSchema.index({ topicGroupId: 1, commentsCount: -1 });
 
 // Índice TTL para limpeza física (7 dias após oxygen chegar a 0)
 bubbleSchema.index({ updatedAt: 1 }, { 
   expireAfterSeconds: 604800,
-  partialFilterExpression: { oxygenLevel: { $lte: 0 } }
+  partialFilterExpression: { oxygenLevel: 0 }
 });
 
 const Bubble = mongoose.model('Bubble', bubbleSchema);

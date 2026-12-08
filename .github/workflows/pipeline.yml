@@ -53,7 +53,9 @@ jobs:
         with:
           node-version: 20
           cache: 'npm'
-          cache-dependency-path: ./backend/package-lock.json
+          cache-dependency-path: |
+            ./backend/package-lock.json
+            ./frontend/package-lock.json
 
       # ─── 3. Cache de node_modules ─────────────────────────
       - name: Cache de node_modules
@@ -78,11 +80,21 @@ jobs:
         working-directory: ./backend
         env:
           # Conecta ao service container MongoDB
-          MONGODB_URI: mongodb://localhost:27017/bolha_test
+          MONGO_TEST_URI: mongodb://localhost:27017/bolha_test
           NODE_ENV: test
           JWT_SECRET: test-ci-secret-key-para-pipeline
           JWT_REFRESH_SECRET: test-ci-refresh-secret-key
         run: npm run test:run
+
+      - name: Instalar dependências do frontend
+        working-directory: ./frontend
+        run: npm ci
+
+      - name: Validar frontend
+        working-directory: ./frontend
+        run: |
+          npm run lint
+          npm run build
 
   # ============================================================
   # JOB 2: DEPLOY (Continuous Deployment - Condicional)

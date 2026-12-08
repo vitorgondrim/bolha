@@ -34,7 +34,9 @@ const notificationSchema = new mongoose.Schema({
       'ten_minutes_warning', // ⏰ Aviso crítico de 10 minutos para expirar
       'expired',             // 💥 Bolha estourou completamente
       'saved_from_expiry',   // 🎉 Milagre: Bolha salva no limite do tempo
-      'daily_reminder'       // ⏰ Lembrete matinal diário (10h)
+      'daily_reminder',      // ⏰ Lembrete matinal diário (10h)
+      'critical_oxygen_warning', // ⚠️ Oxigênio da bolha em nível crítico
+      'promoted_from_child'  // 🆙 Bolha promovida após a morte da mãe
     ],
     required: [true, 'O tipo de notificação é obrigatório.'] 
   },
@@ -44,6 +46,18 @@ const notificationSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'Bubble',
     default: null
+  },
+  leakGroupKey: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Bubble',
+    default: null,
+    select: false,
+  },
+
+  // Preserves anonymity after the related bubble expires and is removed.
+  isAnonymousBubble: {
+    type: Boolean,
+    default: false,
   },
   
   // Metadado opcional para renderizar ícones ou imagens específicas de conquistas
@@ -77,6 +91,7 @@ const notificationSchema = new mongoose.Schema({
 // Sênior: Índice composto definitivo para a aba de notificações do app.
 // Cobre a paginação, ordenação cronológica decrescente e contagem de não-lidas de forma instantânea.
 notificationSchema.index({ recipient: 1, read: 1, createdAt: -1 });
+notificationSchema.index({ type: 1, leakGroupKey: 1, recipient: 1 });
 
 // Sênior: Mecanismo de Descarte Automático (Anti-Bloat de Infraestrutura).
 // Redes sociais geram gigabytes de notificações que perdem o valor após semanas.

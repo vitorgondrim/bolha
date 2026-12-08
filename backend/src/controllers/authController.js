@@ -7,7 +7,11 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const RefreshSession = require('../models/RefreshSession');
 const logger = require('../utils/logger');
+const normalizeEmail = require('../utils/normalizeEmail');
+
+const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // ============================================================
 // FUNÇÕES AUXILIARES DE TOKEN (SÊNIOR: Segredos Isolados)
@@ -21,16 +25,66 @@ const generateToken = (userId) => {
   );
 };
 
-const generateRefreshToken = (userId) => {
+const generateRefreshToken = (userId, sessionId, tokenId) => {
   // [SEGURANÇA] Chave OBRIGATORIAMENTE diferente do access token.
   // Se JWT_REFRESH_SECRET não estiver definido, o authMiddleware falha
   // com erro crítico e o servidor não sobe — esse fallback NUNCA deve ser usado.
   const refreshSecret = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
   return jwt.sign(
-    { id: userId, type: 'refresh' },
+    { id: userId, type: 'refresh', sid: sessionId, jti: tokenId },
     refreshSecret,
     { expiresIn: '7d' }
   );
+};
+
+const hashRefreshToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const refreshTokenHashMatches = (storedHash, token) => {
+  if (typeof storedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(storedHash)) {
+    return false;
+  }
+  return crypto.timingSafeEqual(
+    Buffer.from(storedHash, 'hex'),
+    Buffer.from(hashRefreshToken(token), 'hex')
+  );
+};
+
+/**
+ * Compara duas strings de forma constant-time para prevenir ataques de timing.
+ * Retorna false se os tamanhos diferirem (evita oracle de comprimento).
+ */
+const constantTimeCompare = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+const createRefreshSessionToken = async (userId) => {
+  const sessionId = crypto.randomBytes(32).toString('hex');
+  const tokenId = crypto.randomBytes(16).toString('hex');
+  const token = generateRefreshToken(userId, sessionId, tokenId);
+
+  await RefreshSession.create({
+    user: userId,
+    sessionId,
+    currentTokenId: tokenId,
+    currentTokenHash: hashRefreshToken(token),
+    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+  });
+
+  return token;
+};
+
+const clearAuthCookies = (res) => {
+  res.clearCookie('token', { path: '/' });
+  res.clearCookie('refreshToken', { path: '/' });
+};
+
+const rejectRefresh = (res, message) => {
+  clearAuthCookies(res);
+  return res.status(401).json({ message });
 };
 
 // ============================================================
@@ -90,7 +144,7 @@ exports.register = async (req, res, next) => {
       return res.status(400).json({ message: 'Todos os campos são obrigatórios.' });
     }
 
-    const sanitizedEmail = email.trim().toLowerCase();
+    const sanitizedEmail = normalizeEmail(email);
     const sanitizedUsername = username.trim().toLowerCase();
 
     // Consulta atômica otimizada
@@ -111,7 +165,7 @@ exports.register = async (req, res, next) => {
     });
 
     const accessToken = generateToken(newUser._id);
-    const refreshToken = generateRefreshToken(newUser._id);
+    const refreshToken = await createRefreshSessionToken(newUser._id);
     
     setTokenCookie(res, accessToken, false);
     setTokenCookie(res, refreshToken, true);
@@ -141,7 +195,7 @@ exports.login = async (req, res, next) => {
       return res.status(400).json({ message: 'E-mail e senha são obrigatórios.' });
     }
 
-    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    const user = await User.findOne({ email: normalizeEmail(email) });
     
     if (!user) {
       return res.status(401).json({ message: 'E-mail ou senha incorretos.' });
@@ -159,7 +213,7 @@ exports.login = async (req, res, next) => {
     }
 
     const accessToken = generateToken(user._id);
-    const refreshToken = generateRefreshToken(user._id);
+    const refreshToken = await createRefreshSessionToken(user._id);
     
     setTokenCookie(res, accessToken, false);
     setTokenCookie(res, refreshToken, true);
@@ -187,44 +241,116 @@ exports.refreshToken = async (req, res, next) => {
     const refreshToken = req.cookies?.refreshToken;
     
     if (!refreshToken) {
-      return res.status(401).json({ message: 'Sessão inválida ou expirada.' });
+      return rejectRefresh(res, 'Sessão inválida ou expirada.');
     }
 
-        // [SEGURANÇA] Usa a chave isolada de refresh tokens (nunca JWT_SECRET)
+    // [SEGURANÇA] Usa a chave isolada de refresh tokens (nunca JWT_SECRET)
     const refreshSecret = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
     const decoded = jwt.verify(refreshToken, refreshSecret);
     
-    if (decoded.type !== 'refresh') {
-      return res.status(401).json({ message: 'Token inválido.' });
+    if (decoded.type !== 'refresh' || !decoded.sid || !decoded.jti) {
+      return rejectRefresh(res, 'Token inválido.');
     }
 
     const user = await User.findById(decoded.id).lean();
     if (!user) {
-      return res.status(401).json({ message: 'Usuário não encontrado.' });
+      return rejectRefresh(res, 'Sessão inválida ou expirada.');
+    }
+
+    const session = await RefreshSession.findOne({
+      user: user._id,
+      sessionId: decoded.sid,
+    }).lean();
+    const now = new Date();
+
+    if (!session || session.revokedAt || session.expiresAt <= now) {
+      return rejectRefresh(res, 'Sessão inválida ou expirada.');
+    }
+
+    if (
+      session.currentTokenId !== decoded.jti
+      || !refreshTokenHashMatches(session.currentTokenHash, refreshToken)
+    ) {
+      await RefreshSession.updateOne(
+        { _id: session._id, revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
+      return rejectRefresh(res, 'Sessão inválida ou expirada.');
+    }
+
+    const newTokenId = crypto.randomBytes(16).toString('hex');
+    const newRefreshToken = generateRefreshToken(user._id, session.sessionId, newTokenId);
+    const rotatedSession = await RefreshSession.findOneAndUpdate(
+      {
+        _id: session._id,
+        user: user._id,
+        currentTokenId: decoded.jti,
+        currentTokenHash: session.currentTokenHash,
+        revokedAt: null,
+        expiresAt: { $gt: now },
+      },
+      {
+        $set: {
+          currentTokenId: newTokenId,
+          currentTokenHash: hashRefreshToken(newRefreshToken),
+          expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    if (!rotatedSession) {
+      await RefreshSession.updateOne(
+        { _id: session._id, revokedAt: null },
+        { $set: { revokedAt: new Date() } }
+      );
+      return rejectRefresh(res, 'Sessão inválida ou expirada.');
     }
 
     const newAccessToken = generateToken(user._id);
     setTokenCookie(res, newAccessToken, false);
+    setTokenCookie(res, newRefreshToken, true);
 
     return res.status(200).json({ success: true, message: 'Sessão renovada com sucesso.' });
   } catch (error) {
-    res.clearCookie('token', { path: '/' });
-    res.clearCookie('refreshToken', { path: '/' });
-    
     if (error.name === 'TokenExpiredError') {
-      return res.status(401).json({ message: 'Sessão expirada. Faça login novamente.' });
+      return rejectRefresh(res, 'Sessão expirada. Faça login novamente.');
     }
-    return res.status(401).json({ message: 'Autenticação inválida.' });
+    if (error.name === 'JsonWebTokenError' || error.name === 'NotBeforeError') {
+      return rejectRefresh(res, 'Autenticação inválida.');
+    }
+    return next(error);
   }
 };
 
 // ============================================================
 // 4. LOGOUT
 // ============================================================
-exports.logout = async (req, res) => {
-  res.clearCookie('token', { path: '/' });
-  res.clearCookie('refreshToken', { path: '/' });
-  return res.status(200).json({ success: true, message: 'Logout realizado com sucesso.' });
+exports.logout = async (req, res, next) => {
+  try {
+    const refreshToken = req.cookies?.refreshToken;
+    if (refreshToken) {
+      try {
+        const refreshSecret = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
+        const decoded = jwt.verify(refreshToken, refreshSecret);
+        if (decoded.type === 'refresh' && decoded.sid) {
+          await RefreshSession.updateOne(
+            { user: decoded.id, sessionId: decoded.sid, revokedAt: null },
+            { $set: { revokedAt: new Date() } }
+          );
+        }
+      } catch (error) {
+        if (!['TokenExpiredError', 'JsonWebTokenError', 'NotBeforeError'].includes(error.name)) {
+          throw error;
+        }
+      }
+    }
+
+    clearAuthCookies(res);
+    return res.status(200).json({ success: true, message: 'Logout realizado com sucesso.' });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 // ============================================================
@@ -239,6 +365,13 @@ exports.googleAuth = async (req, res) => {
     return res.status(500).json({ message: 'Erro de configuração interna do servidor.' });
   }
 
+  // Gera um state imprevisível e o vincula à sessão do navegador que iniciou
+  // o fluxo. Isso impede login CSRF via Google OAuth: o callback só é aceito
+  // se o state corresponder ao emitido para essa sessão.
+  const state = crypto.randomBytes(32).toString('base64url');
+  req.session.googleOAuthState = state;
+  req.session.googleOAuthStateExpiresAt = Date.now() + 10 * 60 * 1000; // 10 min
+
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -246,6 +379,7 @@ exports.googleAuth = async (req, res) => {
     scope: 'openid email profile',
     access_type: 'offline',
     prompt: 'select_account',
+    state,
   });
 
   return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -258,13 +392,37 @@ exports.googleCallback = async (req, res, next) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
   try {
-    const { code } = req.query;
+    const { code, state } = req.query;
     if (!code) {
       return res.redirect(`${frontendUrl}/login?error=missing_code`);
     }
 
+    // Valida o state para prevenir login CSRF via Google OAuth.
+    // O callback só e aceito se o state corresponder ao emitido para essa
+    // sessao e ainda nao tiver expirado. O state e consumido (nao reutilizavel).
+    const expectedState = req.session?.googleOAuthState;
+    const stateExpiresAt = req.session?.googleOAuthStateExpiresAt;
+    const isStateMissingOrExpired =
+      !expectedState || !state || Date.now() > (stateExpiresAt || 0);
+
+    if (isStateMissingOrExpired) {
+      req.session.googleOAuthState = undefined;
+      req.session.googleOAuthStateExpiresAt = undefined;
+      return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
+    }
+    if (!constantTimeCompare(state, expectedState)) {
+      req.session.googleOAuthState = undefined;
+      req.session.googleOAuthStateExpiresAt = undefined;
+      return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
+    }
+
+    // Consome o state: nao pode ser reutilizado em outro callback
+    req.session.googleOAuthState = undefined;
+    req.session.googleOAuthStateExpiresAt = undefined;
+
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
+      signal: AbortSignal.timeout(10000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         code,
@@ -288,7 +446,8 @@ exports.googleCallback = async (req, res, next) => {
     }
 
     const tokenInfoResponse = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      { signal: AbortSignal.timeout(10000) }
     );
     
     if (!tokenInfoResponse.ok) {
@@ -305,8 +464,11 @@ exports.googleCallback = async (req, res, next) => {
       return res.redirect(`${frontendUrl}/login?error=email_not_verified`);
     }
 
-    const email = googleProfile.email.toLowerCase();
+    const email = normalizeEmail(googleProfile.email);
     const googleId = googleProfile.sub;
+    if (!email || !googleId) {
+      return res.redirect(`${frontendUrl}/login?error=google_profile_invalid`);
+    }
     const profileName = googleProfile.given_name || googleProfile.name || email.split('@')[0];
 
     let user = await User.findOne({ $or: [{ googleId }, { email }] });
@@ -322,15 +484,13 @@ exports.googleCallback = async (req, res, next) => {
         authProvider: 'google'
       });
     } else if (!user.googleId) {
-      // Se o usuário existia localmente, vincula o id do Google e desativa senha local
+      // Vincula a conta Google sem remover a credencial local existente.
       user.googleId = googleId;
-      user.authProvider = 'google';
-      user.password = undefined; // Sênior: Força a remoção de senhas para migrar para login federado estrito
       await user.save();
     }
 
     const accessToken = generateToken(user._id);
-    const refreshToken = generateRefreshToken(user._id);
+    const refreshToken = await createRefreshSessionToken(user._id);
     
     setTokenCookie(res, accessToken, false);
     setTokenCookie(res, refreshToken, true);
@@ -338,7 +498,7 @@ exports.googleCallback = async (req, res, next) => {
     return res.redirect(`${frontendUrl}/auth/google/success`);
     
   } catch (error) {
-    logger.error('Erro critico no fluxo do Google Callback:', { error: error.message });
+    logger.error('Erro no fluxo do Google Callback', { errorName: error.name });
     return res.redirect(`${frontendUrl}/login?error=google_auth_failed`);
   }
 };

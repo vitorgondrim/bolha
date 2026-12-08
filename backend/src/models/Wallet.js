@@ -115,10 +115,10 @@ const walletSchema = new mongoose.Schema({
   },
 
   // Limite diário de sopros (ajustado por VIP)
-  // none = 3, bronze = 5, silver = 10, gold = 999 (ilimitado)
+  // padrão = 2, bronze = 5, silver = 10, gold = 999 (ilimitado)
   dailySoproLimit: {
     type: Number,
-    default: 3,
+    default: 2,
     min: 0,
     max: 999,
   },
@@ -129,12 +129,6 @@ const walletSchema = new mongoose.Schema({
   transactionHistory: {
     type: [transactionSchema],
     default: [],
-  },
-
-  // Controle de versão para optimistic concurrency
-  __v: {
-    type: Number,
-    select: false,
   },
 }, {
   timestamps: true,
@@ -176,7 +170,7 @@ walletSchema.methods.getEffectiveDailyLimit = function () {
   if (this.isVipActive()) {
     return this.dailySoproLimit;
   }
-  return 3; // Padrão para não VIP
+  return 2; // Padrão para não VIP
 };
 
 /**
@@ -234,21 +228,25 @@ walletSchema.statics.atomicDebit = async function (userId, cost = 1, transaction
   // que permite calcular valores com $addFields antes de persistir.
   const now = new Date();
   const description = transactionMeta.description || 'Consumo de sopro';
+  const balanceBefore = '$balance';
+  const balanceAfter = { $subtract: [balanceBefore, cost] };
 
   const wallet = await this.findOneAndUpdate(
     {
       user: userId,
       balance: { $gte: cost },
     },
-    [
-      {
-        $set: {
-          balance: { $subtract: ['$balance', cost] },
-          lifetimeConsumed: { $add: ['$lifetimeConsumed', cost] },
-          transactionHistory: {
-            $concatArrays: [
-              { $ifNull: ['$transactionHistory', []] },
-              [
+    [{
+      $set: {
+        balance: balanceAfter,
+        lifetimeConsumed: {
+          $add: [{ $ifNull: ['$lifetimeConsumed', 0] }, cost],
+        },
+        transactionHistory: {
+          $concatArrays: [
+            { $ifNull: ['$transactionHistory', []] },
+            [{
+              $mergeObjects: [
                 {
                   $literal: {
                     type: 'consumption',
@@ -260,25 +258,86 @@ walletSchema.statics.atomicDebit = async function (userId, cost = 1, transaction
                     createdAt: now,
                   },
                 },
+                {
+                  balanceBefore,
+                  balanceAfter,
+                },
               ],
+            }],
+          ],
+        },
+      },
+    }],
+    {
+      returnDocument: 'after',
+      select: 'balance lifetimeConsumed transactionHistory',
+      updatePipeline: true,
+    }
+  );
+
+  return wallet; // Retorna null se saldo insuficiente
+};
+
+/**
+ * Estorna um débito compensatório sem contabilizá-lo como nova compra.
+ */
+walletSchema.statics.atomicRefund = async function (userId, cost = 1, transactionMeta = {}) {
+  if (cost <= 0) {
+    throw new Error('Valor do estorno deve ser positivo');
+  }
+
+  const now = new Date();
+  const compensationId = new mongoose.Types.ObjectId();
+  const description = transactionMeta.description || 'Estorno de sopro';
+  const metadata = {
+    ...(transactionMeta.metadata || {}),
+    compensationId,
+  };
+
+  return this.findOneAndUpdate(
+    {
+      user: userId,
+      lifetimeConsumed: { $gte: cost },
+    },
+    [
+      {
+        $set: {
+          balance: { $add: [{ $ifNull: ['$balance', 0] }, cost] },
+          lifetimeConsumed: { $subtract: ['$lifetimeConsumed', cost] },
+          transactionHistory: {
+            $concatArrays: [
+              { $ifNull: ['$transactionHistory', []] },
+              [{
+                $literal: {
+                  type: 'refund',
+                  amount: cost,
+                  balanceBefore: null,
+                  balanceAfter: null,
+                  description,
+                  referenceId: transactionMeta.referenceId || null,
+                  referenceModel: transactionMeta.referenceModel || null,
+                  metadata,
+                  createdAt: now,
+                },
+              }],
             ],
           },
         },
       },
       {
         $set: {
-          'transactionHistory': {
+          transactionHistory: {
             $map: {
               input: '$transactionHistory',
-              as: 'tx',
+              as: 'transaction',
               in: {
                 $mergeObjects: [
-                  '$$tx',
+                  '$$transaction',
                   {
                     $cond: {
-                      if: { $eq: ['$$tx.createdAt', now] },
+                      if: { $eq: ['$$transaction.metadata.compensationId', compensationId] },
                       then: {
-                        balanceBefore: { $add: ['$balance', cost] },
+                        balanceBefore: { $subtract: ['$balance', cost] },
                         balanceAfter: '$balance',
                       },
                       else: {},
@@ -292,12 +351,11 @@ walletSchema.statics.atomicDebit = async function (userId, cost = 1, transaction
       },
     ],
     {
-      new: true,
+      returnDocument: 'after',
       select: 'balance lifetimeConsumed transactionHistory',
+      updatePipeline: true,
     }
   );
-
-  return wallet; // Retorna null se saldo insuficiente
 };
 
 /**
@@ -313,48 +371,94 @@ walletSchema.statics.atomicCredit = async function (userId, amount, transactionM
     throw new Error('Valor do credito deve ser positivo');
   }
 
-  const wallet = await this.findOneAndUpdate(
-    { user: userId },
-    {
-      $inc: {
-        balance: amount,
-        lifetimePurchased: amount,
+  const now = new Date();
+  const idempotencyKey = transactionMeta.idempotencyKey;
+  const balanceBefore = { $ifNull: ['$balance', 0] };
+  const filter = { user: userId };
+  if (idempotencyKey) {
+    filter.$nor = [{
+      transactionHistory: {
+        $elemMatch: { 'metadata.idempotencyKey': idempotencyKey },
       },
-      $push: {
-        transactionHistory: {
-          type: transactionMeta.type || 'purchase',
-          amount,
-          balanceBefore: null,
-          balanceAfter: null,
-          description: transactionMeta.description || 'Credito na carteira',
-          referenceId: transactionMeta.referenceId || null,
-          referenceModel: transactionMeta.referenceModel || null,
-          metadata: transactionMeta.metadata || {},
-          createdAt: new Date(),
-        },
-      },
-    },
-    {
-      new: true,
-      upsert: true, // Cria wallet se não existir
-      select: 'balance lifetimePurchased transactionHistory',
-    }
-  );
+    }];
+  }
 
-  // Corrige balanceBefore e balanceAfter
-  const lastTx = wallet.transactionHistory[wallet.transactionHistory.length - 1];
-  if (lastTx) {
-    lastTx.balanceBefore = wallet.balance - amount;
-    lastTx.balanceAfter = wallet.balance;
-    await this.updateOne(
-      { _id: wallet._id, 'transactionHistory.createdAt': lastTx.createdAt },
-      {
-        $set: {
-          'transactionHistory.$.balanceBefore': lastTx.balanceBefore,
-          'transactionHistory.$.balanceAfter': lastTx.balanceAfter,
+  let wallet;
+  try {
+    wallet = await this.findOneAndUpdate(
+      filter,
+      [
+        {
+          $set: {
+            balance: { $add: [balanceBefore, amount] },
+            lifetimePurchased: {
+              $add: [{ $ifNull: ['$lifetimePurchased', 0] }, amount],
+            },
+            lifetimeConsumed: { $ifNull: ['$lifetimeConsumed', 0] },
+            vipStatus: { $ifNull: ['$vipStatus', 'none'] },
+            vipExpiresAt: { $ifNull: ['$vipExpiresAt', null] },
+            vipActivatedAt: { $ifNull: ['$vipActivatedAt', null] },
+            oxygenMultiplier: { $ifNull: ['$oxygenMultiplier', 1] },
+            dailySoproLimit: { $ifNull: ['$dailySoproLimit', 2] },
+            createdAt: { $ifNull: ['$createdAt', now] },
+            updatedAt: now,
+            transactionHistory: {
+              $concatArrays: [
+                { $ifNull: ['$transactionHistory', []] },
+                [{
+                  $mergeObjects: [
+                    {
+                      $literal: {
+                        type: transactionMeta.type || 'purchase',
+                        amount,
+                        description: transactionMeta.description || 'Credito na carteira',
+                        referenceId: transactionMeta.referenceId || null,
+                        referenceModel: transactionMeta.referenceModel || null,
+                        metadata: {
+                          ...(transactionMeta.metadata || {}),
+                          ...(idempotencyKey ? { idempotencyKey } : {}),
+                        },
+                        createdAt: now,
+                      },
+                    },
+                    {
+                      balanceBefore,
+                      balanceAfter: { $add: [balanceBefore, amount] },
+                    },
+                  ],
+                }],
+              ],
+            },
+          },
         },
+      ],
+      {
+        returnDocument: 'after',
+        upsert: true,
+        select: 'balance lifetimePurchased transactionHistory',
+        updatePipeline: true,
       }
     );
+  } catch (error) {
+    if (!idempotencyKey || error.code !== 11000) throw error;
+    const alreadyCredited = await this.exists({
+      user: userId,
+      transactionHistory: {
+        $elemMatch: { 'metadata.idempotencyKey': idempotencyKey },
+      },
+    });
+    if (alreadyCredited) return null;
+    throw error;
+  }
+
+  if (!wallet && idempotencyKey) {
+    const alreadyCredited = await this.exists({
+      user: userId,
+      transactionHistory: {
+        $elemMatch: { 'metadata.idempotencyKey': idempotencyKey },
+      },
+    });
+    if (alreadyCredited) return null;
   }
 
   return wallet;
@@ -401,7 +505,7 @@ walletSchema.statics.applyVipStatus = async function (userId, vipLevel, duration
         },
       },
     },
-    { new: true, upsert: true }
+    { returnDocument: 'after', upsert: true }
   );
 
   return wallet;

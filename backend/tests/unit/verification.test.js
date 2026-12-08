@@ -1,0 +1,102 @@
+const {
+  POPULAR_VERIFICATION_THRESHOLD,
+  VERIFICATION_PLANS,
+  calculatePopularityScore,
+  getVerificationTypes,
+  verifyMercadoPagoSignature,
+  isMercadoPagoCheckoutUrl,
+  createMercadoPagoSubscription,
+} = require('../../src/services/verificationService');
+const crypto = require('node:crypto');
+
+describe('verification rules', () => {
+  it('calculates popularity from followers and viral bubbles, clamping invalid counters', () => {
+    expect(calculatePopularityScore({ followersCount: 700, timesLeaked: 300 })).toBe(1000);
+    expect(calculatePopularityScore({ followersCount: -2, timesLeaked: 'invalid' })).toBe(0);
+    expect(getVerificationTypes({ followersCount: 999, timesLeaked: 0 })).not.toContain('popular');
+    expect(getVerificationTypes({ followersCount: 999, timesLeaked: 1 })).toContain('popular');
+    expect(getVerificationTypes({ followersCount: 1, verifiedTypes: ['network', 'purchased'] }))
+      .toEqual(['network', 'purchased']);
+    expect(getVerificationTypes({
+      verifiedTypes: ['purchased'],
+      purchasedVerificationExpiresAt: new Date(Date.now() - 1000),
+    })).not.toContain('purchased');
+    expect(POPULAR_VERIFICATION_THRESHOLD).toBe(1000);
+  });
+
+  it('verifies Mercado Pago signatures against the documented manifest', () => {
+    const secret = 'test-webhook-secret';
+    const requestId = 'request-123';
+    const dataId = 'preapproval-456';
+    const ts = '1704908010';
+    const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+    const signature = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const header = `ts=${ts},v1=${signature}`;
+
+    expect(verifyMercadoPagoSignature({ signature: header, requestId, dataId, secret })).toBe(true);
+    expect(verifyMercadoPagoSignature({ signature: header, requestId, dataId: 'other-id', secret })).toBe(false);
+    expect(verifyMercadoPagoSignature({ signature: header, requestId: '', dataId, secret })).toBe(false);
+  });
+
+  it('only accepts secure Mercado Pago checkout destinations', () => {
+    expect(isMercadoPagoCheckoutUrl('https://www.mercadopago.com.br/subscriptions/checkout?id=1')).toBe(true);
+    expect(isMercadoPagoCheckoutUrl('http://www.mercadopago.com.br/checkout')).toBe(false);
+    expect(isMercadoPagoCheckoutUrl('https://mercadopago.com.br.attacker.example/checkout')).toBe(false);
+    expect(isMercadoPagoCheckoutUrl('javascript:alert(1)')).toBe(false);
+  });
+
+  it('creates monthly and annual subscriptions with the configured prices and idempotency key', async () => {
+    const previousToken = process.env.MERCADO_PAGO_ACCESS_TOKEN;
+    const previousWebhookUrl = process.env.MERCADO_PAGO_WEBHOOK_URL;
+    const previousWebhookSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = 'test-access-token';
+    process.env.MERCADO_PAGO_WEBHOOK_URL = 'https://api.bolha.example/api/verification/webhook';
+    process.env.MERCADO_PAGO_WEBHOOK_SECRET = 'test-webhook-secret';
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'mp-123', init_point: 'https://www.mercadopago.com.br/checkout' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const subscription = {
+      _id: { toString: () => 'local-subscription-id' },
+      externalReference: 'external-reference',
+      plan: 'annual',
+    };
+
+    try {
+      const response = await createMercadoPagoSubscription(
+        subscription,
+        { email: 'user@example.com' },
+        'https://bolha.example'
+      );
+      const [url, options] = fetchMock.mock.calls[0];
+      const payload = JSON.parse(options.body);
+
+      expect(response.id).toBe('mp-123');
+      expect(url).toBe('https://api.mercadopago.com/preapproval');
+      expect(options.headers['X-Idempotency-Key']).toBe('local-subscription-id');
+      expect(payload.auto_recurring).toMatchObject({
+        frequency: VERIFICATION_PLANS.annual.frequency,
+        frequency_type: 'months',
+        transaction_amount: 99,
+        currency_id: 'BRL',
+      });
+      expect(payload.back_url).toBe('https://bolha.example/wallet?section=verification&source=mercadopago');
+      expect(payload.notification_url).toBe('https://api.bolha.example/api/verification/webhook');
+      expect(payload.status).toBe('pending');
+    } finally {
+      vi.unstubAllGlobals();
+      if (previousToken === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN;
+      else process.env.MERCADO_PAGO_ACCESS_TOKEN = previousToken;
+      if (previousWebhookUrl === undefined) delete process.env.MERCADO_PAGO_WEBHOOK_URL;
+      else process.env.MERCADO_PAGO_WEBHOOK_URL = previousWebhookUrl;
+      if (previousWebhookSecret === undefined) delete process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+      else process.env.MERCADO_PAGO_WEBHOOK_SECRET = previousWebhookSecret;
+    }
+  });
+
+  it('keeps prices in cents for both recurring plans', () => {
+    expect(VERIFICATION_PLANS.monthly.amountCents).toBe(990);
+    expect(VERIFICATION_PLANS.annual.amountCents).toBe(9900);
+  });
+});

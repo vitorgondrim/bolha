@@ -17,7 +17,8 @@ import useBubbleVitality from '../../hooks/useBubbleVitality';
 import BubbleTextOverlay from './BubbleTextOverlay';
 import ExpandedActions from './ExpandedActions';
 import DyingParticles from '../effects/DyingParticles';
-import { useRippleRings, RippleRingsRenderer } from '../effects/SoproRippleEffect';
+import useRippleRings from '../../hooks/useRippleRings';
+import { RippleRingsRenderer } from '../effects/SoproRippleEffect';
 
 export default function OrganicBubble({
   bubble,
@@ -27,8 +28,8 @@ export default function OrganicBubble({
   onDislike,
   onSopro,
   onDelete,
-  onComment,
   onOpen,
+  floatOnly = false,
 }) {
   const [expanded, setExpanded] = useState(false);
   const bubbleRef = useRef(null);
@@ -36,7 +37,7 @@ export default function OrganicBubble({
 
   // ─── Hook de vitalidade (estado + estilos derivados) ───
   const hasLeaked = bubble?.hasLeaked || false;
-  const vitality = useBubbleVitality(bubble, glowIntensity, hasLeaked);
+  const vitality = useBubbleVitality(bubble, glowIntensity, hasLeaked, !floatOnly);
 
   // ─── Fecha ao clicar fora ───
   useEffect(() => {
@@ -65,7 +66,45 @@ export default function OrganicBubble({
   }), [bubble, userId]);
 
   // Tamanho expandido (12% maior)
-  const bubbleSize = expanded ? vitality.baseSize * 1.12 : vitality.baseSize;
+  const bubbleSize = !floatOnly && expanded
+    ? vitality.baseSize * 1.12
+    : vitality.baseSize;
+
+  const bubbleAnimationProps = floatOnly ? {} : {
+    layout: true,
+    initial: { scale: 0, opacity: 0 },
+    animate: {
+      scale: vitality.noisePulse,
+      opacity: vitality.bubbleOpacity,
+      y: vitality.noiseY,
+      rotate: vitality.noiseRotate,
+      width: bubbleSize,
+      height: bubbleSize,
+    },
+    exit: {
+      scale: 0,
+      opacity: 0,
+      transition: {
+        duration: vitality.phase === 'dying' ? 0.8 : 0.4,
+        ease: vitality.phaseEasing,
+      },
+    },
+    transition: {
+      layout: { type: 'spring', stiffness: 80, damping: 12 },
+      scale: { duration: 0.3, ease: [0.34, 1.56, 0.64, 1] },
+      opacity: { duration: 0.4 },
+      y: { duration: 0.2, ease: 'easeOut' },
+      rotate: { duration: 0.3, ease: 'easeOut' },
+      width: { duration: 0.3, ease: 'easeOut' },
+      height: { duration: 0.3, ease: 'easeOut' },
+    },
+    whileHover: {
+      scale: vitality.noisePulse * 1.08,
+      boxShadow: `0 0 ${30 + glowIntensity * 60}px rgba(${vitality.vitalityColor.rgb}, ${0.1 + glowIntensity * 0.25})`,
+      transition: { duration: 0.4, ease: [0.34, 1.56, 0.64, 1] },
+    },
+    whileTap: { scale: 0.92 },
+  };
 
   // ─── Handlers de ação ───
   const handleSopro = useCallback(() => {
@@ -100,34 +139,10 @@ export default function OrganicBubble({
   return (
     <motion.div
       ref={bubbleRef}
-      layout
-      initial={{ scale: 0, opacity: 0 }}
-      animate={{
-        scale: vitality.noisePulse,
-        opacity: vitality.bubbleOpacity,
-        y: vitality.noiseY,
-        rotate: vitality.noiseRotate,
-        width: bubbleSize,
-        height: bubbleSize,
-      }}
-      exit={{
-        scale: 0,
-        opacity: 0,
-        transition: {
-          duration: vitality.phase === 'dying' ? 0.8 : 0.4,
-          ease: vitality.phaseEasing,
-        },
-      }}
-      transition={{
-        layout: { type: 'spring', stiffness: 80, damping: 12 },
-        scale: { duration: 0.3, ease: [0.34, 1.56, 0.64, 1] },
-        opacity: { duration: 0.4 },
-        y: { duration: 0.2, ease: 'easeOut' },
-        rotate: { duration: 0.3, ease: 'easeOut' },
-        width: { duration: 0.3, ease: 'easeOut' },
-        height: { duration: 0.3, ease: 'easeOut' },
-      }}
-      style={vitality.containerStyle}
+      {...bubbleAnimationProps}
+      style={floatOnly
+        ? { ...vitality.containerStyle, width: bubbleSize, height: bubbleSize }
+        : vitality.containerStyle}
       className={`
         rounded-full aspect-square
         flex flex-col items-center justify-center
@@ -136,16 +151,10 @@ export default function OrganicBubble({
         relative
         overflow-hidden
       `}
-      whileHover={{
-        scale: vitality.noisePulse * 1.08,
-        boxShadow: `0 0 ${30 + glowIntensity * 60}px rgba(${vitality.vitalityColor.rgb}, ${0.1 + glowIntensity * 0.25})`,
-        transition: { duration: 0.4, ease: [0.34, 1.56, 0.64, 1] },
-      }}
-      whileTap={{ scale: 0.92 }}
       onClick={handleOpen}
     >
       {/* ─── ANEL DE VITALIDADE (gradiente conic girando) ─── */}
-      {vitality.conicRingRotateDuration > 0 && (
+      {!floatOnly && vitality.conicRingRotateDuration > 0 && (
         <motion.div
           className="absolute inset-[2px] rounded-full pointer-events-none"
           animate={{ rotate: vitality.conicRingRotate }}
@@ -161,14 +170,10 @@ export default function OrganicBubble({
       )}
 
       {/* ─── PARTÍCULAS DE VAPORIZAÇÃO (estado dying) ─── */}
-      <DyingParticles
-        bubbleId={bubbleId}
-        vitality={glowIntensity}
-        colorRgb={vitality.vitalityColor.rgb}
-      />
+      {!floatOnly && <DyingParticles bubbleId={bubbleId} vitality={glowIntensity} />}
 
       {/* ─── ANÉIS DE RIPPLE (sopro/atenção) ─── */}
-      <RippleRingsRenderer rings={rings} size={bubbleSize} />
+      <RippleRingsRenderer rings={rings} />
 
       {/* ─── CONTEÚDO FLUTUANTE ─── */}
       <BubbleTextOverlay
@@ -178,6 +183,7 @@ export default function OrganicBubble({
         soprosCount={soprosCount}
         textStyle={vitality.textStyle}
         hasLeaked={hasLeaked}
+        animateLeakIndicator={!floatOnly}
       />
 
       {/* ─── AÇÕES EXPANDIDAS (floating abaixo da bolha) ─── */}

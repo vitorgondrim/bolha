@@ -5,6 +5,7 @@
 // ============================================================
 
 const { body, validationResult } = require('express-validator');
+const normalizeEmail = require('../utils/normalizeEmail');
 
 /**
  * Função Auxiliar Sênior (DRY): Centraliza a interceptação de erros do express-validator.
@@ -48,7 +49,7 @@ const validateBubble = [
   body('subject')
     .optional({ checkFalsy: true })
     .trim()
-    .isLength({ max: 30 }).withMessage('Assunto: máximo 30 caracteres'),
+    .isLength({ max: 80 }).withMessage('Assunto: máximo 80 caracteres'),
   
   body('mediaUrl')
     .optional({ checkFalsy: true })
@@ -92,7 +93,7 @@ const validateRegister = [
     .trim()
     .notEmpty().withMessage('Email é obrigatório')
     .isEmail().withMessage('Por favor, insira um email válido')
-    .normalizeEmail({ gmail_remove_dots: false }), // Sênior: Manter pontos no Gmail evita quebras de login se o user cadastrou com ponto.
+    .customSanitizer(normalizeEmail), // Mantém a normalização igual nos fluxos locais e Google.
 
   body('password')
     .custom((value) => {
@@ -115,7 +116,7 @@ const validateLogin = [
     .trim()
     .notEmpty().withMessage('Email é obrigatório')
     .isEmail().withMessage('Email inválido')
-    .normalizeEmail({ gmail_remove_dots: false }),
+    .customSanitizer(normalizeEmail),
   
   body('password')
     .notEmpty().withMessage('Senha é obrigatória'),

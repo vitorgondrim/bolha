@@ -6,7 +6,6 @@
 
 const Notification = require('../models/Notification');
 const Bubble = require('../models/Bubble');
-const User = require('../models/User');
 const logger = require('../utils/logger');
 
 /**
@@ -130,58 +129,7 @@ const checkExpiredBubbles = async (io) => {
 };
 
 // ============================================================
-// 3. BOLHAS SALVAS NO LIMITE (Otimizado com bulkWrite)
-// ============================================================
-const checkSavedBubbles = async (io) => {
-  try {
-    const now = new Date();
-    const twoMinutesAgo = new Date(now.getTime() - 2 * 60 * 1000);
-
-    // Filtra bolhas modificadas nos últimos 2 min que possuem sopros ativos
-    const potentialSaved = await Bubble.find({
-      sopros: { $exists: true, $not: { $size: 0 } },
-      updatedAt: { $gte: twoMinutesAgo },
-      hasLeaked: false
-    }).select('author sopros expiresAt updatedAt').lean();
-
-    if (potentialSaved.length === 0) return;
-
-    // 1 query: busca todas as notificações "saved_from_expiry" já enviadas
-    const bubbleIds = potentialSaved.map(b => b._id);
-    const existingNotifs = await Notification.find({
-      bubbleId: { $in: bubbleIds },
-      type: 'saved_from_expiry',
-      createdAt: { $gt: twoMinutesAgo }
-    }).select('bubbleId').lean();
-
-    const alreadyNotifiedSet = new Set(existingNotifs.map(n => n.bubbleId.toString()));
-
-    const alerts = [];
-    for (const bubble of potentialSaved) {
-      if (alreadyNotifiedSet.has(bubble._id.toString())) continue;
-
-      const timeRemaining = bubble.expiresAt.getTime() - now.getTime();
-      const earnedTime = 120 * 60 * 1000;
-      const wasCritical = timeRemaining < (earnedTime + (10 * 60 * 1000));
-
-      if (wasCritical) {
-        alerts.push({
-          recipientId: bubble.author,
-          type: 'saved_from_expiry',
-          content: `🎉 MILAGRE! Sua bolha recebeu um sopro vital e foi SALVA no último segundo! +120 minutos de vida.`,
-          bubbleId: bubble._id
-        });
-      }
-    }
-
-    await bulkDispatchAlerts(io, alerts);
-  } catch (error) {
-    logger.error('Erro no Job checkSavedBubbles:', { error: error.message });
-  }
-};
-
-// ============================================================
-// 4. LEMBRETE DIÁRIO (Otimizado com bulkWrite)
+// 3. LEMBRETE DIARIO
 // ============================================================
 const sendDailyReminder = async (io) => {
   try {
@@ -234,28 +182,8 @@ const sendDailyReminder = async (io) => {
 // ============================================================
 // ORQUESTRAÇÃO DE DISPAROS
 // ============================================================
-const startExpiryWatcher = (io) => {
-  logger.info('[Background Worker] Monitoramento de bolhas ativo e escalavel.');
-  
-  // Execuções dinâmicas a cada 60 segundos
-  const interval = setInterval(async () => {
-    await checkTenMinuteWarning(io);
-    await checkExpiredBubbles(io);
-    await checkSavedBubbles(io);
-  }, 60 * 1000);
-  
-  // Monitoramento do lembrete diário (checa a cada hora se entrou na janela das 10h)
-  const reminderInterval = setInterval(async () => {
-    await sendDailyReminder(io);
-  }, 60 * 60 * 1000);
-  
-  return { interval, reminderInterval };
-};
-
 module.exports = {
-  startExpiryWatcher,
   checkTenMinuteWarning,
   checkExpiredBubbles,
-  checkSavedBubbles,
   sendDailyReminder
 };

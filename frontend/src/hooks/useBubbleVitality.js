@@ -78,14 +78,17 @@ const getPhaseEasing = (phase) => {
  * @param {Object} bubble - Dados da bolha (precisa de _id)
  * @param {number} glowIntensity - Valor 0–1 de vitalidade
  * @param {boolean} hasLeaked - Se a bolha está em estado de vazamento
+ * @param {boolean} animate - Se deve atualizar o ruído temporal
  * @returns {Object} Propriedades visuais derivadas
  */
-export default function useBubbleVitality(bubble, glowIntensity = 0.5, hasLeaked = false) {
+export default function useBubbleVitality(bubble, glowIntensity = 0.5, hasLeaked = false, animate = true) {
   // ─── RAF timer para noise temporal ───
   const [time, setTime] = useState(0);
   const rafRef = useRef(null);
 
   useEffect(() => {
+    if (!animate) return undefined;
+
     let running = true;
     const start = Date.now();
 
@@ -101,7 +104,7 @@ export default function useBubbleVitality(bubble, glowIntensity = 0.5, hasLeaked
       running = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, []);
+  }, [animate]);
 
   // ─── Seeds consistentes por bubbleId ───
   const seed = useMemo(
@@ -153,15 +156,15 @@ export default function useBubbleVitality(bubble, glowIntensity = 0.5, hasLeaked
 
   // ─── Offsets orgânicos (Perlin-like) ───
   const noiseY = useMemo(
-    () => floatOffset(bubble?._id || 'default', time, 10 + glowIntensity * 6),
+    () => floatOffset(bubble?._id || 'default', time, 1 + glowIntensity * 0.5),
     [bubble?._id, time, glowIntensity]
   );
   const noiseRotate = useMemo(
-    () => driftRotation(bubble?._id || 'default', time),
+    () => driftRotation(bubble?._id || 'default', time, 0.1),
     [bubble?._id, time]
   );
   const noisePulse = useMemo(
-    () => pulseScale(bubble?._id || 'default', time, 0.03 + glowIntensity * 0.04),
+    () => pulseScale(bubble?._id || 'default', time, 0.008 + glowIntensity * 0.01),
     [bubble?._id, time, glowIntensity]
   );
 
@@ -184,7 +187,7 @@ export default function useBubbleVitality(bubble, glowIntensity = 0.5, hasLeaked
     backgroundColor: 'rgba(15, 23, 42, 0.80)',
     border: '1px solid rgba(255, 255, 255, 0.20)',
     boxShadow,
-  }), [baseSize, glowIntensity, flicker, vitalityColor, boxShadow]);
+  }), [baseSize, glowIntensity, boxShadow]);
 
   // ─── Anel cônico de vitalidade ───
   const conicRingStyle = useMemo(() => ({
