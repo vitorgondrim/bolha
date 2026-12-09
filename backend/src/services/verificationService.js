@@ -1,5 +1,6 @@
 const {
   verifyMercadoPagoSignature,
+  validateMercadoPagoSignature,
   mercadoPagoRequest,
   isMercadoPagoCheckoutUrl,
   getCheckoutConfig,
@@ -72,6 +73,7 @@ module.exports = {
   calculatePopularityScore,
   getVerificationTypes,
   verifyMercadoPagoSignature,
+  validateMercadoPagoSignature,
   isMercadoPagoCheckoutUrl,
   createMercadoPagoSubscription,
   getMercadoPagoSubscription,

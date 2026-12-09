@@ -41,16 +41,28 @@ const parseSignatureHeader = (header) => {
   );
 };
 
-const verifyMercadoPagoSignature = ({ signature, requestId, dataId, secret }) => {
-  if (!secret || !signature || !requestId || !dataId) return false;
+const validateMercadoPagoSignature = ({ signature, requestId, dataId, secret }) => {
+  if (!secret) return { isValid: false, failureCategory: null };
+  if (!signature) return { isValid: false, failureCategory: 'missing_field:x-signature' };
+  if (!requestId) return { isValid: false, failureCategory: 'missing_field:x-request-id' };
+  if (!dataId) return { isValid: false, failureCategory: 'missing_field:data.id' };
+
   const { ts, v1 } = parseSignatureHeader(signature);
-  if (!ts || !v1 || !/^[a-f0-9]{64}$/i.test(v1)) return false;
+  if (!ts || !v1 || !/^[a-f0-9]{64}$/i.test(v1)) {
+    return { isValid: false, failureCategory: 'malformed_signature' };
+  }
 
   const manifest = `id:${String(dataId).toLowerCase()};request-id:${requestId};ts:${ts};`;
   const expected = crypto.createHmac('sha256', secret).update(manifest).digest();
   const received = Buffer.from(v1, 'hex');
-  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+  const isValid = received.length === expected.length && crypto.timingSafeEqual(received, expected);
+  return {
+    isValid,
+    failureCategory: isValid ? null : 'hmac_mismatch',
+  };
 };
+
+const verifyMercadoPagoSignature = (input) => validateMercadoPagoSignature(input).isValid;
 
 const mercadoPagoRequest = async (path, { method = 'GET', body, idempotencyKey } = {}) => {
   const accessToken = process.env.MERCADO_PAGO_ACCESS_TOKEN;
@@ -149,6 +161,7 @@ const getMercadoPagoPayment = (paymentId) => (
 module.exports = {
   getCheckoutConfig,
   verifyMercadoPagoSignature,
+  validateMercadoPagoSignature,
   mercadoPagoRequest,
   isMercadoPagoCheckoutUrl,
   createMercadoPagoPreference,

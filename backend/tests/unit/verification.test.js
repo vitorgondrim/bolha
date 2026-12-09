@@ -4,11 +4,13 @@ const {
   calculatePopularityScore,
   getVerificationTypes,
   verifyMercadoPagoSignature,
+  validateMercadoPagoSignature,
   isMercadoPagoCheckoutUrl,
   createMercadoPagoSubscription,
 } = require('../../src/services/verificationService');
 const crypto = require('node:crypto');
 const verificationController = require('../../src/controllers/verificationController');
+const logger = require('../../src/utils/logger');
 
 describe('verification rules', () => {
   it('calculates popularity from followers and viral bubbles, clamping invalid counters', () => {
@@ -39,6 +41,33 @@ describe('verification rules', () => {
     expect(verifyMercadoPagoSignature({ signature: header, requestId: '', dataId, secret })).toBe(false);
   });
 
+  it('classifies webhook signature failures without exposing signature inputs', () => {
+    const secret = 'fake-webhook-secret-for-tests';
+    const requestId = 'fake-request-id';
+    const dataId = 'fake-payment-id';
+    const timestamp = '1704908010';
+    const manifest = `id:${dataId};request-id:${requestId};ts:${timestamp};`;
+    const validHash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const validHeader = `ts=${timestamp},v1=${validHash}`;
+
+    expect(validateMercadoPagoSignature({ signature: '', requestId, dataId, secret }))
+      .toEqual({ isValid: false, failureCategory: 'missing_field:x-signature' });
+    expect(validateMercadoPagoSignature({ signature: validHeader, requestId: '', dataId, secret }))
+      .toEqual({ isValid: false, failureCategory: 'missing_field:x-request-id' });
+    expect(validateMercadoPagoSignature({ signature: validHeader, requestId, dataId: '', secret }))
+      .toEqual({ isValid: false, failureCategory: 'missing_field:data.id' });
+    expect(validateMercadoPagoSignature({ signature: 'ts=bad,v1=invalid', requestId, dataId, secret }))
+      .toEqual({ isValid: false, failureCategory: 'malformed_signature' });
+    expect(validateMercadoPagoSignature({
+      signature: `ts=${timestamp},v1=${'0'.repeat(64)}`,
+      requestId,
+      dataId,
+      secret,
+    })).toEqual({ isValid: false, failureCategory: 'hmac_mismatch' });
+    expect(validateMercadoPagoSignature({ signature: validHeader, requestId, dataId, secret }))
+      .toEqual({ isValid: true, failureCategory: null });
+  });
+
   it('validates webhooks with the signed query data.id and rejects a body-only ID', async () => {
     const secret = 'fake-webhook-secret-for-tests';
     const requestId = 'request-query-check';
@@ -50,7 +79,8 @@ describe('verification rules', () => {
     const originalSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
     process.env.MERCADO_PAGO_WEBHOOK_SECRET = secret;
 
-    const invokeWebhook = async ({ query, body }) => {
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const invokeWebhook = async ({ query, body, requestSignature = header }) => {
       const res = {
         status: vi.fn().mockReturnThis(),
         json: vi.fn().mockReturnThis(),
@@ -59,7 +89,7 @@ describe('verification rules', () => {
         query,
         body,
         get: (name) => ({
-          'x-signature': header,
+          'x-signature': requestSignature,
           'x-request-id': requestId,
         })[name],
       };
@@ -81,7 +111,23 @@ describe('verification rules', () => {
       });
       expect(bodyOnlyResponse.status).toHaveBeenCalledWith(401);
       expect(bodyOnlyResponse.json).toHaveBeenCalledWith({ message: 'Assinatura do webhook inválida.' });
+      expect(warnSpy).toHaveBeenCalledWith({
+        timestamp: expect.any(String),
+        category: 'missing_field:data.id',
+      });
+
+      const mismatchedResponse = await invokeWebhook({
+        query: { 'data.id': dataId },
+        body: { data: { id: dataId } },
+        requestSignature: `ts=${ts},v1=${'0'.repeat(64)}`,
+      });
+      expect(mismatchedResponse.status).toHaveBeenCalledWith(401);
+      expect(warnSpy).toHaveBeenLastCalledWith({
+        timestamp: expect.any(String),
+        category: 'hmac_mismatch',
+      });
     } finally {
+      warnSpy.mockRestore();
       if (originalSecret === undefined) delete process.env.MERCADO_PAGO_WEBHOOK_SECRET;
       else process.env.MERCADO_PAGO_WEBHOOK_SECRET = originalSecret;
     }

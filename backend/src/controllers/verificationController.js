@@ -9,7 +9,7 @@ const {
   VERIFICATION_PLANS,
   calculatePopularityScore,
   getVerificationTypes,
-  verifyMercadoPagoSignature,
+  validateMercadoPagoSignature,
   isMercadoPagoCheckoutUrl,
   createMercadoPagoSubscription,
   getMercadoPagoSubscription,
@@ -258,13 +258,17 @@ exports.handleWebhook = async (req, res, next) => {
   }
 
   const dataId = req.query['data.id'];
-  const isValid = verifyMercadoPagoSignature({
+  const validation = validateMercadoPagoSignature({
     signature: req.get('x-signature'),
     requestId: req.get('x-request-id'),
     dataId: dataId ? String(dataId) : '',
     secret: webhookSecret,
   });
-  if (!isValid) {
+  if (!validation.isValid) {
+    logger.warn({
+      timestamp: new Date().toISOString(),
+      category: validation.failureCategory,
+    });
     return res.status(401).json({ message: 'Assinatura do webhook inválida.' });
   }
 
