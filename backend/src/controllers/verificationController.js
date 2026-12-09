@@ -285,6 +285,9 @@ exports.handleWebhook = async (req, res, next) => {
       }
       return res.status(200).json({ received: true, status: purchase.status });
     } catch (error) {
+      if (error.code === 'MERCADO_PAGO_REQUEST_FAILED' && error.status === 404) {
+        return res.status(200).json({ received: true, ignored: true });
+      }
       logger.error('Falha ao reconciliar pagamento de sopros', {
         providerId: String(dataId),
         status: error.status,

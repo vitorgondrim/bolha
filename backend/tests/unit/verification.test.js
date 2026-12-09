@@ -194,4 +194,50 @@ describe('verification rules', () => {
     expect(VERIFICATION_PLANS.monthly.amountCents).toBe(990);
     expect(VERIFICATION_PLANS.annual.amountCents).toBe(9900);
   });
+
+  it('acknowledges a signed payment notification when the provider resource does not exist', async () => {
+    const secret = 'fake-webhook-secret-for-tests';
+    const accessToken = 'fake-access-token-for-tests';
+    const requestId = 'fake-request-id';
+    const dataId = '123456';
+    const ts = '1704908010';
+    const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+    const digest = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const originalSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+    const originalAccessToken = process.env.MERCADO_PAGO_ACCESS_TOKEN;
+    process.env.MERCADO_PAGO_WEBHOOK_SECRET = secret;
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = accessToken;
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ message: 'not found' }),
+    })));
+
+    const res = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn().mockReturnThis(),
+    };
+    const next = vi.fn();
+
+    try {
+      await verificationController.handleWebhook({
+        query: { 'data.id': dataId },
+        body: { type: 'payment' },
+        get: (name) => ({
+          'x-signature': `ts=${ts},v1=${digest}`,
+          'x-request-id': requestId,
+        })[name],
+      }, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ received: true, ignored: true });
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalSecret === undefined) delete process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+      else process.env.MERCADO_PAGO_WEBHOOK_SECRET = originalSecret;
+      if (originalAccessToken === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN;
+      else process.env.MERCADO_PAGO_ACCESS_TOKEN = originalAccessToken;
+    }
+  });
 });
