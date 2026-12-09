@@ -8,6 +8,7 @@ const {
   createMercadoPagoSubscription,
 } = require('../../src/services/verificationService');
 const crypto = require('node:crypto');
+const verificationController = require('../../src/controllers/verificationController');
 
 describe('verification rules', () => {
   it('calculates popularity from followers and viral bubbles, clamping invalid counters', () => {
@@ -36,6 +37,54 @@ describe('verification rules', () => {
     expect(verifyMercadoPagoSignature({ signature: header, requestId, dataId, secret })).toBe(true);
     expect(verifyMercadoPagoSignature({ signature: header, requestId, dataId: 'other-id', secret })).toBe(false);
     expect(verifyMercadoPagoSignature({ signature: header, requestId: '', dataId, secret })).toBe(false);
+  });
+
+  it('validates webhooks with the signed query data.id and rejects a body-only ID', async () => {
+    const secret = 'fake-webhook-secret-for-tests';
+    const requestId = 'request-query-check';
+    const dataId = 'payment-query-123';
+    const ts = '1704908010';
+    const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+    const signature = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const header = `ts=${ts},v1=${signature}`;
+    const originalSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+    process.env.MERCADO_PAGO_WEBHOOK_SECRET = secret;
+
+    const invokeWebhook = async ({ query, body }) => {
+      const res = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn().mockReturnThis(),
+      };
+      const req = {
+        query,
+        body,
+        get: (name) => ({
+          'x-signature': header,
+          'x-request-id': requestId,
+        })[name],
+      };
+
+      await verificationController.handleWebhook(req, res, vi.fn());
+      return res;
+    };
+
+    try {
+      const validResponse = await invokeWebhook({
+        query: { 'data.id': dataId },
+        body: { data: { id: 'different-body-id' } },
+      });
+      expect(validResponse.status).toHaveBeenCalledWith(200);
+
+      const bodyOnlyResponse = await invokeWebhook({
+        query: {},
+        body: { data: { id: dataId } },
+      });
+      expect(bodyOnlyResponse.status).toHaveBeenCalledWith(401);
+      expect(bodyOnlyResponse.json).toHaveBeenCalledWith({ message: 'Assinatura do webhook inválida.' });
+    } finally {
+      if (originalSecret === undefined) delete process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+      else process.env.MERCADO_PAGO_WEBHOOK_SECRET = originalSecret;
+    }
   });
 
   it('only accepts secure Mercado Pago checkout destinations', () => {

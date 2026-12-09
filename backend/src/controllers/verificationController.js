@@ -257,7 +257,7 @@ exports.handleWebhook = async (req, res, next) => {
     return res.status(503).json({ message: 'Webhook do Mercado Pago não configurado.' });
   }
 
-  const dataId = req.query['data.id'] || req.query.id || req.body?.data?.id;
+  const dataId = req.query['data.id'];
   const isValid = verifyMercadoPagoSignature({
     signature: req.get('x-signature'),
     requestId: req.get('x-request-id'),
