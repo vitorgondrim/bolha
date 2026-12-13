@@ -12,6 +12,14 @@ const logger = require('../utils/logger');
 const normalizeEmail = require('../utils/normalizeEmail');
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const GOOGLE_TOKEN_ERROR_CODES = new Set([
+  'invalid_request',
+  'invalid_client',
+  'invalid_grant',
+  'unauthorized_client',
+  'unsupported_grant_type',
+  'invalid_scope',
+]);
 
 // ============================================================
 // FUNÇÕES AUXILIARES DE TOKEN (SÊNIOR: Segredos Isolados)
@@ -434,7 +442,19 @@ exports.googleCallback = async (req, res, next) => {
     });
 
     if (!tokenResponse.ok) {
-      logger.error('Falha na comunicacao com o Token Gateway do Google');
+      let googleError = 'other';
+      try {
+        const errorPayload = await tokenResponse.json();
+        if (GOOGLE_TOKEN_ERROR_CODES.has(errorPayload?.error)) {
+          googleError = errorPayload.error;
+        }
+      } catch {
+        // Mantém apenas a categoria genérica quando a resposta não é JSON válido.
+      }
+      logger.error('Falha na comunicacao com o Token Gateway do Google', {
+        httpStatus: tokenResponse.status,
+        googleError,
+      });
       return res.redirect(`${frontendUrl}/login?error=google_gateway_error`);
     }
 
