@@ -4,8 +4,7 @@ export const HUD_PROFILE_PATH = '/profile';
 const DESTINATIONS = [
   { path: '/feed', icon: 'map', label: 'Mapa' },
   { path: '/explore', icon: 'explore', label: 'Explorar' },
-  { path: '/trending', icon: 'trending', label: 'Em alta' },
-  { path: null, icon: 'messages', label: 'Mensagens', disabled: true, hint: 'DM em breve' },
+  { path: '/messages', icon: 'messages', label: 'Mensagens' },
   { path: '/notifications', icon: 'notifications', label: 'Notificações' },
   { path: '/wallet', icon: 'shop', label: 'Loja' },
 ];

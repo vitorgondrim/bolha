@@ -365,12 +365,14 @@ export default function BubbleDetail() {
           <button
             onClick={() => location.state?.fromBubble
               ? navigate(`/bubble/${location.state.fromBubble}`)
-              : navigate("/feed")}
+              : location.state?.fromExplore
+                ? navigate(location.state.fromExplore.path, { state: { restoreExploreScrollY: location.state.fromExplore.scrollY } })
+                : navigate("/feed")}
             title={location.state?.fromBubbleTitle ? `Voltar para: ${location.state.fromBubbleTitle}` : undefined}
             className="bubble-detail__back inline-flex min-h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.035] px-4 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
           >
             <ArrowLeft size={16} aria-hidden="true" />
-            {location.state?.fromBubble ? "Voltar à conversa anterior" : "Voltar ao mapa"}
+            {location.state?.fromBubble ? "Voltar à conversa anterior" : location.state?.fromExplore ? "Voltar para Explorar" : "Voltar ao mapa"}
           </button>
 
           <div className="bubble-detail__header-actions flex items-center gap-2">

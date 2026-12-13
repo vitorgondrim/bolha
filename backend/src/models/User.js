@@ -41,6 +41,10 @@ const userSchema = new mongoose.Schema({
     enum: ['user', 'moderator', 'admin'],
     default: 'user'
   },
+  directMessageNoticeAcceptedAt: {
+    type: Date,
+    default: null,
+  },
   verifiedTypes: {
     type: [{
       type: String,

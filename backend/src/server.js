@@ -65,6 +65,7 @@ const uploadRoutes = require('./routes/uploadRoutes');
 const moderationRoutes = require('./routes/moderationRoutes');
 const verificationRoutes = require('./routes/verificationRoutes');
 const walletRoutes = require('./routes/walletRoutes');
+const directMessageRoutes = require('./routes/directMessageRoutes');
 process.stdout.write('[CHECKPOINT] Middlewares e rotas carregados com sucesso.\n');
 
 // Inicialização do Express e do Servidor HTTP acoplado
@@ -197,6 +198,7 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/moderation', moderationRoutes);
 app.use('/api/verification', verificationRoutes);
 app.use('/api/wallet', walletRoutes);
+app.use('/api/messages', directMessageRoutes);
 
 // Redirecionamentos estratégicos de compatibilidade para fluxos OAuth
 app.get('/auth/google', (req, res) => res.redirect('/api/auth/google'));

@@ -1,225 +1,296 @@
-// Página de busca e descoberta de conversas.
-import { useEffect, useRef, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpRight, Heart, MessageCircle, Search, Wind, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, Heart, MessageCircle, RefreshCw, Search, TrendingUp, Wind, X } from 'lucide-react';
+import { motion } from 'framer-motion';
 import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
+import { classifyBubbleCategory } from '../utils/bubbleCategories';
+import { buildUnifiedSearchResults, getExploreTopFive } from '../utils/exploreSearch';
+import { useTrendingBubbles } from './Trending';
 
-const DEBOUNCE_DELAY = 500;
+const DEBOUNCE_DELAY = 400;
+const EMPTY = [];
 
-const formatDate = (value) => {
-  if (!value) return '';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
-};
-
-function ExploreResultCard({ bubble }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const subject = bubble.subject?.trim()
-    || bubble.categoryLabel
-    || (typeof bubble.category === 'string' ? bubble.category : bubble.category?.label)
-    || 'Geral';
-  const title = bubble.title?.trim() || subject;
-  const content = bubble.content?.trim() || 'Uma conversa da comunidade.';
-  const comments = bubble.commentsCount ?? bubble.comments?.length ?? 0;
+function BubbleCard({ bubble, rank, featured = false, returnPath }) {
+  const navigate = useNavigate();
+  const category = classifyBubbleCategory(bubble);
+  const title = bubble.title?.trim() || bubble.subject?.trim() || category.label;
+  const excerpt = bubble.content?.trim() || 'Uma conversa da comunidade.';
   const likes = bubble.likesCount ?? bubble.likes?.length ?? 0;
+  const comments = bubble.commentsCount ?? bubble.comments?.length ?? 0;
   const sopros = bubble.soprosCount ?? bubble.sopros?.length ?? 0;
 
   return (
     <motion.article
-      initial={{ opacity: 0, y: 8 }}
+      initial={{ opacity: 0, y: 7 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
-      className="min-w-0"
+      transition={{ duration: 0.18 }}
+      className={`explore-bubble-card${featured ? ' explore-bubble-card--featured' : ''}${rank ? ' explore-bubble-card--trending' : ''}`}
     >
       <Link
         to={`/bubble/${bubble._id}`}
-        aria-label={`Abrir conversa: ${title}`}
-        className="group flex h-full flex-col overflow-hidden rounded-2xl border border-[#2e3a33] bg-[#151e19] transition-colors hover:border-[#789985]/55 hover:bg-[#19231d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a7c8b7]"
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigate(`/bubble/${bubble._id}`, {
+            state: { fromExplore: { path: returnPath, scrollY: window.scrollY } },
+          });
+        }}
+        className="explore-bubble-card__link"
+        aria-label={`${rank ? `Em alta, posição ${rank}. ` : ''}Abrir conversa: ${title}`}
       >
-        {bubble.mediaUrl && !imageFailed && (
-          <img
-            src={bubble.mediaUrl}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setImageFailed(true)}
-            className="h-36 w-full bg-[#101715] object-cover sm:h-40"
-          />
-        )}
-        <div className="flex flex-1 flex-col p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="max-w-[70%] truncate rounded-full border border-[#91b49d]/15 bg-[#91b49d]/[0.06] px-2.5 py-1 text-[10px] font-semibold text-[#a9c4b0]">
-              {subject}
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-[#75847b]">
-              {bubble.hasLeaked && <span className="rounded-full bg-amber-300/10 px-2 py-1 font-semibold text-amber-200">Vazou</span>}
-              {formatDate(bubble.createdAt)}
-            </span>
-          </div>
-
-          <h2 className="mt-3 line-clamp-1 text-base font-bold text-[#e7eee8] transition-colors group-hover:text-white">
-            {title}
-          </h2>
-          <p className="mt-2 line-clamp-3 min-h-[4.25rem] break-words text-sm leading-6 text-[#a3b1a8]">
-            {content}
-          </p>
-
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#2e3a33] pt-3">
-            <span className="min-w-0 truncate text-xs text-[#89978e]">
-              {bubble.author?.username ? `@${bubble.author.username}` : 'Pessoa anônima'}
-            </span>
-            <span className="flex shrink-0 items-center gap-3 text-[11px] text-[#89978e]">
-              <span className="inline-flex items-center gap-1" aria-label={`${likes} curtidas`}><Heart size={13} aria-hidden="true" /> {likes}</span>
-              <span className="inline-flex items-center gap-1" aria-label={`${comments} comentários`}><MessageCircle size={13} aria-hidden="true" /> {comments}</span>
-              <span className="inline-flex items-center gap-1" aria-label={`${sopros} sopros`}><Wind size={13} aria-hidden="true" /> {sopros}</span>
-            </span>
-          </div>
-          <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#a9c4b0] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-            Abrir conversa <ArrowUpRight size={14} aria-hidden="true" />
+        <div className="explore-bubble-card__meta">
+          <span>{bubble.subject?.trim() || category.label}</span>
+          {rank && <span className="explore-type-pill explore-type-pill--trend"><TrendingUp size={12} aria-hidden="true" /> Em alta · #{rank}</span>}
+          {!rank && <span className="explore-type-pill">Bolha</span>}
+        </div>
+        {bubble.mediaUrl && <img className="explore-bubble-card__image" src={bubble.mediaUrl} alt="" loading="lazy" />}
+        <h2>{title}</h2>
+        <p>{excerpt}</p>
+        <div className="explore-bubble-card__footer">
+          <span>@{bubble.author?.username || 'anonimo'}</span>
+          <span aria-label={`${likes} curtidas, ${comments} comentários e ${sopros} sopros`}>
+            <Heart size={13} aria-hidden="true" /> {likes}
+            <MessageCircle size={13} aria-hidden="true" /> {comments}
+            <Wind size={13} aria-hidden="true" /> {sopros}
           </span>
+          <span className="explore-bubble-card__open">Abrir <ArrowUpRight size={14} aria-hidden="true" /></span>
         </div>
       </Link>
     </motion.article>
   );
 }
 
+function ExploreEmpty({ query, onClear }) {
+  return (
+    <div className="explore-unified-empty" role="status">
+      <span className="explore-unified-empty__orb" aria-hidden="true"><Search size={19} /></span>
+      <h2>{query ? 'Nenhum resultado encontrado' : 'Ainda não há conversas em alta'}</h2>
+      <p>{query ? 'Tente buscar por outro nome, conversa ou tema.' : 'As conversas mais ativas aparecem aqui quando ganham participação.'}</p>
+      {query && <button type="button" onClick={onClear}>Limpar busca</button>}
+    </div>
+  );
+}
+
+function SearchResult({ result, returnPath, rank }) {
+  if (result.type === 'person') {
+    return (
+      <Link
+        className="explore-search-result explore-search-result--person"
+        to={`/profile/${encodeURIComponent(result.username)}`}
+        state={{ fromExplore: { path: returnPath, scrollY: window.scrollY } }}
+        aria-label={`Pessoa: abrir perfil de @${result.username}`}
+      >
+        {result.avatarUrl
+          ? <img src={result.avatarUrl} alt="" />
+          : <span className="explore-search-result__avatar" aria-hidden="true">{result.username.slice(0, 1).toUpperCase()}</span>}
+        <span className="explore-search-result__copy"><small>Pessoa</small><strong>@{result.username}</strong></span>
+        <ArrowUpRight size={16} aria-hidden="true" />
+      </Link>
+    );
+  }
+
+  if (result.type === 'topic') {
+    return (
+      <button
+        type="button"
+        className="explore-search-result explore-search-result--topic"
+        onClick={result.onSelect}
+        aria-label={`Tema: ver bolhas de ${result.subject}`}
+      >
+        <span className="explore-search-result__topic-mark" aria-hidden="true">#</span>
+        <span className="explore-search-result__copy"><small>Tema</small><strong>{result.subject}</strong></span>
+        <ArrowUpRight size={16} aria-hidden="true" />
+      </button>
+    );
+  }
+
+  return <BubbleCard bubble={result.bubble} rank={rank} returnPath={returnPath} />;
+}
+
 export default function Explore() {
-  const [searchParams] = useSearchParams();
-  const [query, setQuery] = useState(() => searchParams.get('q') || '');
-  const [debouncedQuery, setDebouncedQuery] = useState(query);
-  const debounceTimer = useRef(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const initialSearch = searchParams.toString();
+  const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [debouncedQuery, setDebouncedQuery] = useState(searchParams.get('q') || '');
+  const [selectedTheme, setSelectedTheme] = useState(searchParams.get('theme') || '');
   const inputRef = useRef(null);
+  const featureRef = useRef(null);
+  const lastFocusRequest = useRef('');
+  const focusTrending = searchParams.get('focus') === 'trending' || searchParams.get('tab') === 'trending';
 
   useEffect(() => {
-    if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    debounceTimer.current = setTimeout(() => setDebouncedQuery(query), DEBOUNCE_DELAY);
-    return () => clearTimeout(debounceTimer.current);
-  }, [query]);
+    const params = new URLSearchParams(initialSearch);
+    const nextQuery = params.get('q') || '';
+    const nextTheme = params.get('theme') || '';
+    setQuery(nextQuery);
+    setDebouncedQuery(nextQuery);
+    setSelectedTheme(nextTheme);
+  }, [initialSearch]);
 
-  const normalizedQuery = debouncedQuery.trim();
-  const {
-    data,
-    isPending: loading,
-    isError,
-    refetch,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useInfiniteQuery({
-    queryKey: ['explore', normalizedQuery],
-    queryFn: async ({ pageParam = 1 }) => {
-      const response = await api.get('/bubbles', {
-        params: { page: pageParam, limit: 30, q: normalizedQuery || undefined },
-      });
-      return response.data;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setSearchParams((previous) => {
+        const next = new URLSearchParams(previous);
+        if (query.trim()) next.set('q', query.trim());
+        else next.delete('q');
+        next.delete('theme');
+        return next;
+      }, { replace: true });
+    }, DEBOUNCE_DELAY);
+    return () => clearTimeout(timer);
+  }, [query, setSearchParams]);
+
+  const searchTerm = debouncedQuery.trim();
+  const bubbles = useQuery({
+    queryKey: ['explore-unified-bubbles', searchTerm, selectedTheme],
+    queryFn: async () => {
+      const params = selectedTheme
+        ? { page: 1, limit: 30, subject: selectedTheme }
+        : { page: 1, limit: 30, q: searchTerm || undefined };
+      const response = await api.get('/bubbles', { params });
+      return response.data.bubbles || EMPTY;
     },
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (
-      lastPage.pagination?.hasMore ? lastPage.pagination.page + 1 : undefined
-    ),
-    staleTime: 30_000,
+    staleTime: 20_000,
   });
+  const people = useQuery({
+    queryKey: ['explore-public-people', searchTerm],
+    enabled: Boolean(searchTerm) && !selectedTheme,
+    queryFn: async () => {
+      const response = await api.get('/users/search', { params: { q: searchTerm } });
+      return response.data.users || EMPTY;
+    },
+    staleTime: 20_000,
+  });
+  const trending = useTrendingBubbles(true);
+  const bubbleResults = bubbles.data || EMPTY;
+  const personResults = people.data || EMPTY;
+  const results = useMemo(() => [
+    ...buildUnifiedSearchResults({ people: personResults, bubbles: selectedTheme ? EMPTY : bubbleResults, query: searchTerm }),
+  ], [personResults, bubbleResults, searchTerm, selectedTheme]);
+  const { topFive, rankById, remaining: remainingTrending } = useMemo(
+    () => getExploreTopFive(trending.bubbles, searchTerm || selectedTheme ? bubbleResults : EMPTY),
+    [trending.bubbles, bubbleResults, searchTerm, selectedTheme]
+  );
+  const partialSearchError = searchTerm && (bubbles.isError || people.isError) && !(bubbles.isError && people.isError);
+  const returnPath = `${location.pathname}${location.search}`;
 
-  const bubbles = data?.pages.flatMap((page) => page.bubbles || []) || [];
-  const error = isError ? 'Não foi possível carregar as conversas.' : '';
-  const currentViewState = loading ? 'loading' : error ? 'error' : bubbles.length === 0 ? 'empty' : 'results';
+  useEffect(() => {
+    const restoreY = location.state?.restoreExploreScrollY;
+    if (Number.isFinite(restoreY)) requestAnimationFrame(() => window.scrollTo({ top: restoreY, behavior: 'instant' }));
+  }, [location.state]);
+
+  useEffect(() => {
+    const requestKey = `${focusTrending}:${topFive[0]?._id || ''}`;
+    if (!focusTrending || !topFive.length || trending.loading || requestKey === lastFocusRequest.current) return;
+    lastFocusRequest.current = requestKey;
+    requestAnimationFrame(() => featureRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [focusTrending, topFive, trending.loading]);
 
   const clearSearch = () => {
     setQuery('');
     setDebouncedQuery('');
+    setSelectedTheme('');
+    setSearchParams({}, { replace: true });
     inputRef.current?.focus();
   };
-
-  const handleSearchSubmit = (event) => event.preventDefault();
+  const selectTheme = (subject) => {
+    setSelectedTheme(subject);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set('theme', subject);
+      return next;
+    });
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  };
+  const refresh = async () => {
+    const requests = [trending.refresh()];
+    if (searchTerm || selectedTheme) requests.push(bubbles.refetch());
+    if (searchTerm && !selectedTheme) requests.push(people.refetch());
+    await Promise.all(requests);
+  };
+  const searchResultsLoading = Boolean(searchTerm) && (bubbles.isPending || people.isPending);
+  const topicBubbles = selectedTheme ? bubbleResults : EMPTY;
 
   return (
     <BubbleHUD>
-      <main className="mx-auto w-full max-w-5xl space-y-6 pb-12">
-        <header className="flex items-center gap-3 px-1 pt-1">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#91b49d]/20 bg-[#91b49d]/10 text-[#a7c8b7]">
-            <Search size={19} aria-hidden="true" />
-          </div>
+      <main className="explore-constellation-page explore-unified-page">
+        <header className="explore-constellation-heading">
+          <div className="explore-constellation-heading__mark" aria-hidden="true"><span /></div>
           <div>
-            <h1 className="text-xl font-bold text-[#edf2ed]">Explorar</h1>
-            <p className="mt-0.5 text-sm text-[#89978e]">Encontre conversas pelo tema, texto ou pessoa.</p>
+            <p className="explore-constellation-eyebrow">PONTOS DE CONVERSA</p>
+            <h1>Explorar</h1>
+            <p className="explore-constellation-subtitle">Encontre pessoas, conversas e assuntos em movimento.</p>
           </div>
+          <button type="button" onClick={refresh} disabled={trending.refreshing || bubbles.isFetching || people.isFetching} className="constellation-refresh" aria-label="Atualizar Explorar">
+            <RefreshCw size={15} className={trending.refreshing || bubbles.isFetching || people.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>Atualizar</span>
+          </button>
         </header>
 
-        <form role="search" aria-label="Pesquisar conversas" onSubmit={handleSearchSubmit} className="flex min-h-14 items-center gap-3 rounded-2xl border border-[#314138] bg-[#151e19] px-4 transition-colors focus-within:border-[#789985]/70">
-          <Search size={18} className="shrink-0 text-[#91b49d]" aria-hidden="true" />
+        <form role="search" aria-label="Buscar pessoas, bolhas ou temas" onSubmit={(event) => event.preventDefault()} className="constellation-search">
+          <Search size={18} className="shrink-0 text-[#a7c8b7]" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value.slice(0, 100))}
-            placeholder="Pesquisar assunto, conversa ou @perfil"
-            aria-label="Pesquisar assunto, conversa ou perfil"
+            onChange={(event) => { setQuery(event.target.value.slice(0, 80)); setSelectedTheme(''); }}
+            placeholder="Buscar pessoas, bolhas ou temas"
+            aria-label="Buscar pessoas, bolhas ou temas"
             autoComplete="off"
-            className="min-w-0 flex-1 bg-transparent py-3 text-sm text-[#edf2ed] outline-none placeholder:text-[#75847b]"
           />
-          {query && (
-            <button type="button" onClick={clearSearch} aria-label="Limpar pesquisa" title="Limpar pesquisa" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#89978e] transition hover:bg-white/5 hover:text-white">
-              <X size={16} aria-hidden="true" />
-            </button>
-          )}
+          {query && <button type="button" onClick={clearSearch} aria-label="Limpar busca"><X size={16} /></button>}
         </form>
+        <p className="constellation-search-note">Uma busca só para encontrar pessoas, conversas ativas e temas.</p>
 
-        <section aria-live="polite" aria-busy={loading || isFetchingNextPage}>
-          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#dce6dd]">
-              {normalizedQuery ? `Resultados para “${normalizedQuery}”` : 'Conversas para descobrir'}
-            </h2>
-            {currentViewState === 'results' && <span className="text-xs text-[#75847b]">{bubbles.length} {bubbles.length === 1 ? 'conversa' : 'conversas'}</span>}
-          </div>
+        {partialSearchError && <p className="constellation-partial-error" role="status">Parte da busca não pôde ser carregada. Os resultados disponíveis continuam visíveis.</p>}
 
-          <AnimatePresence mode="wait">
-            {currentViewState === 'loading' && (
-              <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="grid gap-3 sm:grid-cols-2">
-                {[0, 1, 2, 3].map((item) => <div key={item} className="h-48 animate-pulse rounded-2xl border border-[#2e3a33] bg-[#151e19]" />)}
-              </motion.div>
-            )}
+        {selectedTheme ? (
+          <section className="explore-topic-results" aria-label={`Bolhas do tema ${selectedTheme}`}>
+            <div className="explore-section-heading">
+              <div><span className="explore-result-type">Tema</span><h2>{selectedTheme}</h2></div>
+              <button type="button" onClick={() => { setSelectedTheme(''); setSearchParams((previous) => { const next = new URLSearchParams(previous); next.delete('theme'); return next; }); }}>Voltar aos resultados</button>
+            </div>
+            {bubbles.isPending ? <p role="status">Carregando bolhas ativas…</p>
+              : bubbles.isError ? <p role="alert">Não foi possível carregar as bolhas deste tema.</p>
+                  : topicBubbles.length ? <div className="explore-topic-grid">{topicBubbles.map((bubble) => <BubbleCard key={bubble._id} bubble={bubble} rank={rankById.get(String(bubble._id))} returnPath={returnPath} />)}</div>
+                  : <ExploreEmpty query={selectedTheme} onClear={() => setSelectedTheme('')} />}
+          </section>
+        ) : searchTerm ? (
+          <section className="explore-search-results" aria-label="Resultados da busca">
+            <div className="explore-section-heading"><div><span className="explore-result-type">Busca</span><h2>Resultados para “{searchTerm}”</h2></div><span>{results.length} encontrados</span></div>
+            {searchResultsLoading ? <div className="constellation-loading" role="status" aria-label="Buscando resultados"><div className="constellation-loading__feature" /></div>
+              : results.length ? <div className="explore-search-grid">{results.map((result) => {
+                const rank = result.type === 'bubble' ? rankById.get(String(result.bubble._id)) : null;
+                const key = result.type === 'person' ? `person:${result.username}` : result.type === 'topic' ? `topic:${result.subject}` : `bubble:${result.bubble._id}`;
+                return <SearchResult key={key} result={{ ...result, onSelect: () => selectTheme(result.subject) }} rank={rank} returnPath={returnPath} />;
+              })}</div>
+                : !people.isError && !bubbles.isError ? <ExploreEmpty query={searchTerm} onClear={clearSearch} />
+                  : <p role="alert">Não foi possível concluir a busca. Tente novamente.</p>}
+          </section>
+        ) : null}
 
-            {currentViewState === 'error' && (
-              <motion.div key="error" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="rounded-2xl border border-rose-400/20 bg-[#151e19] p-8 text-center">
-                <p role="alert" className="text-sm text-rose-200">{error}</p>
-                <button type="button" onClick={() => refetch()} className="mt-4 min-h-10 rounded-full border border-[#43564a] px-4 text-sm font-semibold text-[#dce6dd] transition hover:bg-[#202c25]">Tentar novamente</button>
-              </motion.div>
-            )}
-
-            {currentViewState === 'empty' && (
-              <motion.div key="empty" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="rounded-2xl border border-[#2e3a33] bg-[#151e19] px-5 py-12 text-center">
-                <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[#91b49d]/10 text-[#a7c8b7]"><MessageCircle size={22} aria-hidden="true" /></div>
-                <h3 className="mt-4 font-semibold text-[#e7eee8]">{normalizedQuery ? 'Nenhuma conversa encontrada' : 'Ainda não há conversas para explorar'}</h3>
-                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#89978e]">
-                  {normalizedQuery ? 'Tente outra palavra ou procure por um perfil.' : 'Quando novas ideias forem publicadas, você poderá descobri-las por aqui.'}
-                </p>
-                {normalizedQuery && <button type="button" onClick={clearSearch} className="mt-4 text-sm font-semibold text-[#a9c4b0] hover:text-[#c3d7c8]">Limpar pesquisa</button>}
-              </motion.div>
-            )}
-
-            {currentViewState === 'results' && (
-              <motion.div key={`results-${normalizedQuery}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="grid gap-3 sm:grid-cols-2">
-                {bubbles.map((bubble) => <ExploreResultCard key={bubble._id} bubble={bubble} />)}
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {currentViewState === 'results' && hasNextPage && (
-            <button
-              type="button"
-              onClick={() => fetchNextPage()}
-              disabled={isFetchingNextPage}
-              className="mt-5 min-h-11 w-full rounded-xl border border-[#43564a] bg-[#151e19] px-4 text-sm font-semibold text-[#c3cec5] transition hover:bg-[#202c25] disabled:cursor-wait disabled:opacity-60"
-            >
-              {isFetchingNextPage ? 'Carregando conversas...' : 'Carregar mais conversas'}
-            </button>
-          )}
-        </section>
+        {!trending.error && (topFive.length > 0 || trending.loading) && (
+          <section className={`explore-top-five${searchTerm || selectedTheme ? ' explore-top-five--compact' : ''}`} aria-label="As cinco bolhas em alta da Bolha">
+            <div className="explore-section-heading">
+              <div><span className="explore-result-type explore-result-type--trend"><TrendingUp size={12} aria-hidden="true" /> Em alta</span><h2>5 bolhas em alta</h2></div>
+              {(searchTerm || selectedTheme) && <span>Ranking geral da Bolha</span>}
+            </div>
+            {trending.loading ? <div className="constellation-loading" role="status" aria-label="Carregando ranking"><div className="constellation-loading__feature" /><div className="constellation-loading__side"><span /><span /></div></div>
+              : (searchTerm || selectedTheme) ? (remainingTrending.length ? <ol className="explore-top-five__compact-list">{remainingTrending.map((bubble) => <li key={bubble._id}><BubbleCard bubble={bubble} rank={rankById.get(String(bubble._id))} returnPath={returnPath} /></li>)}</ol> : <p className="explore-top-five__note">As bolhas em alta já aparecem entre os resultados acima.</p>)
+                : <div className="explore-top-five__layout">
+                  <div ref={featureRef}><BubbleCard bubble={topFive[0]} rank={1} featured returnPath={returnPath} /></div>
+                  {topFive.length > 1 && <ol>{topFive.slice(1).map((bubble, index) => <li key={bubble._id}><BubbleCard bubble={bubble} rank={index + 2} returnPath={returnPath} /></li>)}</ol>}
+                </div>}
+          </section>
+        )}
+        {trending.error && <p className="constellation-partial-error" role="status">Não foi possível atualizar o ranking em alta agora.</p>}
+        {!searchTerm && !selectedTheme && !trending.loading && !trending.error && topFive.length === 0 && (
+          <ExploreEmpty query="" onClear={clearSearch} />
+        )}
       </main>
     </BubbleHUD>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell, Compass, Flame, LogOut, MessageCircle, Plus, Search, Settings, ShieldCheck, ShoppingBag,
+  Bell, Compass, LogOut, MessageCircle, Plus, Search, Settings, ShieldCheck, ShoppingBag,
 } from 'lucide-react';
 import useAuth from '../hooks/useAuth';
 import useToast from '../hooks/useToast';
@@ -17,7 +17,6 @@ import {
 const NAV_ICONS = {
   map: Compass,
   explore: Search,
-  trending: Flame,
   messages: MessageCircle,
   shop: ShoppingBag,
   notifications: Bell,
@@ -49,7 +48,7 @@ export default function BubbleHUD({ children }) {
   const isFeed = pathname === '/feed';
   const isAdmin = user?.role === 'admin';
   const navItems = getHudDestinations(isAdmin);
-  const unreadSections = getHudUnreadSections({ notifications: unreadCount });
+  const unreadSections = getHudUnreadSections({ notifications: unreadCount, messages: 0 });
   const page = PAGE_NAMES[pathname] || (pathname.startsWith('/bubble/')
     ? ['Dentro da conversa', 'Uma ideia cresce quando alguém responde.']
     : pathname.startsWith('/profile/') ? ['Perfil', 'Conversas de quem está por aqui.'] : ['Bolha', 'Uma rede social feita para o agora.']);
@@ -157,7 +156,7 @@ export default function BubbleHUD({ children }) {
               {navItems.map((item) => {
                 const Icon = NAV_ICONS[item.icon];
                 const active = isHudDestinationActive(pathname, item.path);
-                const hasNews = item.path === '/notifications' ? unreadSections.notifications : item.path === null && unreadSections.messages;
+                const hasNews = item.path === '/notifications' ? unreadSections.notifications : item.path === '/messages' && unreadSections.messages;
                 const className = `app-nav-fan__item${active ? ' app-nav-fan__item--active' : ''}${item.disabled ? ' app-nav-fan__item--disabled' : ''}`;
                 const content = (
                   <>

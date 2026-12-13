@@ -8,16 +8,14 @@ import {
   isHudDestinationActive,
 } from './hudNavigation.js';
 
-test('navigation menu keeps the requested order, existing routes, and an unavailable DM entry', () => {
+test('navigation menu keeps the requested order and maps DMs to their page', () => {
   assert.deepEqual(getHudDestinations().map(({ path, label, disabled }) => [path, label, Boolean(disabled)]), [
     ['/feed', 'Mapa', false],
     ['/explore', 'Explorar', false],
-    ['/trending', 'Em alta', false],
-    [null, 'Mensagens', true],
+    ['/messages', 'Mensagens', false],
     ['/notifications', 'Notificações', false],
     ['/wallet', 'Loja', false],
   ]);
-  assert.equal(getHudDestinations()[3].hint, 'DM em breve');
   assert.equal(HUD_CREATE_PATH, '/create');
   assert.equal(HUD_PROFILE_PATH, '/profile');
 });
@@ -30,7 +28,7 @@ test('moderation is only offered to administrators and follows the six common de
 
 test('current route stays highlighted for legacy and wallet subroutes', () => {
   assert.equal(isHudDestinationActive('/feed', '/feed'), true);
-  assert.equal(isHudDestinationActive('/leaked', '/trending'), true);
+  assert.equal(isHudDestinationActive('/explore', '/explore'), true);
   assert.equal(isHudDestinationActive('/verification', '/wallet'), true);
   assert.equal(isHudDestinationActive('/profile', '/feed'), false);
 });

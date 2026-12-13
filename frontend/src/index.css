@@ -2441,6 +2441,113 @@ body.feed-active {
 .trend-retry:hover { background: rgba(167, 200, 183, 0.08); }
 @keyframes trend-spin { to { transform: rotate(360deg); } }
 
+/* Explorar: constelação curta, sem transformar a descoberta em outro mapa. */
+.explore-constellation-page { width: min(100%, 72rem); margin-inline: auto; padding: 0.25rem 0 2rem; }
+.explore-constellation-heading { display: flex; align-items: center; gap: 0.9rem; margin-bottom: 1.25rem; }
+.explore-constellation-heading__mark { display: grid; width: 2.9rem; height: 2.9rem; flex: 0 0 auto; place-items: center; border: 1px solid rgba(167, 200, 183, 0.2); border-radius: 1rem; background: radial-gradient(circle at 35% 30%, rgba(167, 200, 183, 0.2), rgba(30, 48, 39, 0.35)); }
+.explore-constellation-heading__mark span { width: 0.75rem; height: 0.75rem; border: 2px solid #b7d0c0; border-radius: 50%; box-shadow: 0 0 0 0.35rem rgba(167, 200, 183, 0.12), 0 0 1rem rgba(167, 200, 183, 0.45); }
+.explore-constellation-eyebrow { color: #a7c8b7; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.16em; }
+.explore-constellation-heading h1 { margin-top: 0.12rem; color: #edf2ed; font-size: 1.35rem; font-weight: 760; letter-spacing: -0.035em; }
+.explore-constellation-subtitle { margin-top: 0.1rem; color: #89978e; font-size: 0.82rem; line-height: 1.4; }
+.constellation-refresh { display: inline-flex; min-height: 2.5rem; align-items: center; gap: 0.45rem; margin-left: auto; padding: 0.55rem 0.8rem; border: 1px solid #35453b; border-radius: 999px; background: #151e19; color: #c5d1c8; font-size: 0.76rem; font-weight: 650; }
+.constellation-refresh:hover { border-color: #789985; background: #1a261f; }
+.constellation-refresh:disabled { cursor: wait; opacity: 0.65; }
+.constellation-search { display: flex; min-height: 3.25rem; align-items: center; gap: 0.7rem; padding: 0 0.85rem 0 1rem; border: 1px solid #35453b; border-radius: 1.1rem; background: rgba(21, 30, 25, 0.9); transition: border-color 150ms ease, box-shadow 150ms ease; }
+.constellation-search:focus-within { border-color: #789985; box-shadow: 0 0 0 3px rgba(120, 153, 133, 0.1); }
+.constellation-search input { width: 100%; min-width: 0; padding: 0.8rem 0; border: 0; outline: 0; background: transparent; color: #edf2ed; font-size: 0.88rem; }
+.constellation-search input::placeholder { color: #75847b; }
+.constellation-search button { display: grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; border-radius: 50%; color: #9eaaa1; }
+.constellation-search button:hover { background: rgba(255,255,255,0.06); color: white; }
+.constellation-search-note { margin: 0.45rem 0 1.2rem 0.25rem; color: #75847b; font-size: 0.7rem; }
+.constellation-partial-error { margin: -0.55rem 0 0.85rem 0.25rem; color: #d7be82; font-size: 0.72rem; line-height: 1.45; }
+.constellation { min-width: 0; }
+.constellation__canvas { position: relative; display: grid; min-height: 28rem; grid-template-columns: minmax(0, 1fr) minmax(18rem, 1.12fr) minmax(0, 1fr); grid-template-rows: minmax(11rem, 1fr) minmax(11rem, 1fr); align-items: stretch; gap: 1rem; padding-top: 2rem; }
+.constellation__orbit { position: absolute; z-index: 0; top: 50%; left: 50%; width: min(66%, 43rem); aspect-ratio: 2.1; border: 1px solid rgba(145, 180, 157, 0.12); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.constellation__orbit--two { width: min(48%, 32rem); aspect-ratio: 1.9; border-color: rgba(145, 180, 157, 0.08); transform: translate(-50%, -50%) rotate(-18deg); }
+.constellation__feature-wrap { position: relative; z-index: 1; grid-column: 2; grid-row: 1 / span 2; align-self: center; min-width: 0; }
+.constellation__feature-wrap > .constellation-section-label { margin: 0 0 0.55rem 0.2rem; }
+.constellation-section-label { display: flex; align-items: center; gap: 0.5rem; color: #b5c9bb; font-size: 0.7rem; font-weight: 720; }
+.constellation-section-label__dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: #d9bd76; box-shadow: 0 0 0 0.25rem rgba(217, 189, 118, 0.12), 0 0 0.8rem rgba(217, 189, 118, 0.45); }
+.constellation-section-label--nearby { position: absolute; top: 0; left: 0; z-index: 2; min-height: 1.5rem; }
+.constellation-section-label--nearby span { color: #75847b; font-size: 0.62rem; font-weight: 500; }
+.constellation__nodes { display: contents; }
+.constellation__nodes > :nth-child(1) { grid-column: 1; grid-row: 1; }
+.constellation__nodes > :nth-child(2) { grid-column: 3; grid-row: 1; }
+.constellation__nodes > :nth-child(3) { grid-column: 1; grid-row: 2; }
+.constellation__nodes > :nth-child(4) { grid-column: 3; grid-row: 2; }
+.constellation-node { position: relative; z-index: 1; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid rgba(105, 128, 112, 0.28); border-radius: 1.2rem; background: linear-gradient(145deg, rgba(24, 34, 28, 0.98), rgba(18, 26, 22, 0.96)); transition: transform 170ms ease, border-color 170ms ease, background 170ms ease; }
+.constellation-node:hover { transform: translateY(-2px); border-color: rgba(145, 180, 157, 0.62); background: #1a251e; }
+.constellation-node--featured { border-color: rgba(217, 189, 118, 0.62); background: radial-gradient(ellipse at 75% 0%, rgba(157, 126, 64, 0.13), transparent 52%), linear-gradient(150deg, #1c2921, #141c18); box-shadow: 0 0 0 1px rgba(217, 189, 118, 0.08), 0 18px 55px rgba(0,0,0,0.2); }
+.constellation-node--trending:not(.constellation-node--featured) { border-color: rgba(217, 189, 118, 0.42); box-shadow: 0 0 0 1px rgba(217, 189, 118, 0.05); }
+.constellation-node__link { display: flex; min-height: 100%; flex-direction: column; padding: 1rem; color: inherit; text-decoration: none; outline: none; }
+.constellation-node--featured .constellation-node__link { padding: 1.35rem; }
+.constellation-node__link:focus-visible { border-radius: inherit; outline: 2px solid #a7c8b7; outline-offset: -3px; }
+.constellation-node__topline { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.constellation-node__category { min-width: 0; overflow: hidden; color: #a9c4b0; font-size: 0.65rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.constellation-node__badges { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 0.35rem; }
+.constellation-node__image { width: 100%; max-height: 5rem; margin-top: 0.55rem; border-radius: 0.55rem; background: #101715; object-fit: cover; }
+.constellation-node__image--featured { max-height: 9rem; margin-top: 0.75rem; border-radius: 0.8rem; }
+.constellation-badge { display: inline-flex; min-height: 1.45rem; align-items: center; gap: 0.25rem; padding: 0.2rem 0.45rem; border: 1px solid transparent; border-radius: 999px; font-size: 0.61rem; font-weight: 750; white-space: nowrap; }
+.constellation-badge--trending { border-color: rgba(217, 189, 118, 0.32); background: rgba(217, 189, 118, 0.12); color: #e5cf91; }
+.constellation-badge--recent { border-color: rgba(145, 180, 157, 0.18); background: rgba(145, 180, 157, 0.08); color: #a8c7b1; }
+.constellation-node__title { display: -webkit-box; overflow: hidden; margin-top: 0.55rem; color: #e7eee8; font-size: 0.92rem; font-weight: 740; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.constellation-node--featured .constellation-node__title { margin-top: 0.8rem; font-size: clamp(1.2rem, 2vw, 1.55rem); line-height: 1.28; }
+.constellation-node__excerpt { display: -webkit-box; overflow: hidden; margin-top: 0.5rem; color: #a3b1a8; font-size: 0.76rem; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.constellation-node--featured .constellation-node__excerpt { font-size: 0.88rem; line-height: 1.65; -webkit-line-clamp: 4; }
+.constellation-node__footer { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: auto; padding-top: 0.85rem; }
+.constellation-node__author { min-width: 0; overflow: hidden; color: #84938a; font-size: 0.65rem; text-overflow: ellipsis; white-space: nowrap; }
+.constellation-node__metrics { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 0.55rem; color: #89978e; font-size: 0.65rem; }
+.constellation-node__metrics span { display: inline-flex; align-items: center; gap: 0.2rem; }
+.constellation-node__open { display: inline-flex; align-items: center; gap: 0.25rem; margin-top: 0.55rem; color: #a9c4b0; font-size: 0.68rem; font-weight: 700; }
+.constellation-footnote { margin: 1rem 0 0; color: #75847b; font-size: 0.68rem; text-align: center; }
+.constellation-state { display: grid; min-height: 17rem; align-content: center; justify-items: center; padding: 2rem 1.25rem; border: 1px solid rgba(105, 128, 112, 0.25); border-radius: 1.35rem; background: radial-gradient(ellipse at 50% 0%, rgba(145, 180, 157, 0.08), transparent 58%), #141c18; text-align: center; }
+.constellation-state__orb { display: grid; width: 2.8rem; height: 2.8rem; place-items: center; border: 1px solid rgba(145,180,157,.25); border-radius: 50%; color: #a7c8b7; }
+.constellation-state h2 { margin-top: 0.9rem; color: #e2eae3; font-size: 1rem; font-weight: 720; }
+.constellation-state p { max-width: 28rem; margin-top: 0.35rem; color: #89978e; font-size: 0.82rem; line-height: 1.55; }
+.constellation-state button { min-height: 2.5rem; margin-top: 0.9rem; padding: 0.55rem 0.9rem; border: 1px solid #44594a; border-radius: 999px; color: #c5d8ca; font-size: 0.78rem; font-weight: 700; }
+.constellation-loading { display: grid; min-height: 28rem; grid-template-columns: minmax(0,1fr) minmax(18rem,1.12fr) minmax(0,1fr); grid-template-rows: repeat(2,minmax(11rem,1fr)); gap: 1rem; padding-top: 2rem; }
+.constellation-loading__feature { grid-column: 2; grid-row: 1 / span 2; align-self: center; height: 20rem; border-radius: 1.3rem; background: #19231d; animation: pulse 1.6s ease-in-out infinite; }
+.constellation-loading__side { display: contents; }
+.constellation-loading__side span { border: 1px solid rgba(105,128,112,.2); border-radius: 1.2rem; background: #151e19; animation: pulse 1.6s ease-in-out infinite; }
+.constellation-loading__side span:nth-child(1) { grid-column: 1; grid-row: 1; }
+.constellation-loading__side span:nth-child(2) { grid-column: 3; grid-row: 1; }
+.constellation-loading__side span:nth-child(3) { grid-column: 1; grid-row: 2; }
+@media (max-width: 760px) {
+  .explore-constellation-page { padding-top: 0; }
+  .explore-constellation-heading { gap: 0.7rem; }
+  .explore-constellation-heading__mark { width: 2.55rem; height: 2.55rem; border-radius: 0.85rem; }
+  .explore-constellation-heading h1 { font-size: 1.2rem; }
+  .explore-constellation-subtitle { max-width: 28rem; font-size: 0.74rem; }
+  .constellation-refresh { width: 2.5rem; height: 2.5rem; justify-content: center; padding: 0; }
+  .constellation-refresh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .constellation-search { min-height: 3rem; border-radius: 0.95rem; }
+  .constellation-search input { font-size: 0.82rem; }
+  .constellation__canvas { display: flex; min-height: 0; flex-direction: column; gap: 1rem; padding-top: 0; }
+  .constellation__orbit { display: none; }
+  .constellation__feature-wrap { width: 100%; }
+  .constellation__feature-wrap > .constellation-section-label { margin-bottom: 0.5rem; }
+  .constellation-section-label--nearby { position: static; min-height: 0; margin: 0.25rem 0 0.1rem; }
+  .constellation-section-label--nearby span { margin-left: auto; text-align: right; }
+  .constellation__nodes { display: grid; width: 100%; grid-template-columns: minmax(0,1fr); gap: 0.7rem; }
+  .constellation__nodes > * { grid-column: auto !important; grid-row: auto !important; }
+  .constellation-node { min-height: 9rem; border-radius: 1rem; }
+  .constellation-node__link { padding: 0.9rem; }
+  .constellation-node--featured .constellation-node__link { padding: 1rem; }
+  .constellation-node--featured .constellation-node__title { font-size: 1.22rem; }
+  .constellation-node--featured .constellation-node__excerpt { font-size: 0.82rem; }
+  .constellation-loading { display: flex; min-height: 0; flex-direction: column; padding-top: 0; }
+  .constellation-loading__feature { width: 100%; height: 18rem; }
+  .constellation-loading__side { display: grid; grid-template-columns: minmax(0,1fr); gap: 0.7rem; }
+  .constellation-loading__side span { min-height: 9rem; }
+}
+@media (max-width: 360px) {
+  .explore-constellation-heading { align-items: flex-start; }
+  .explore-constellation-subtitle { max-width: 13.5rem; }
+  .constellation-node__metrics { gap: 0.35rem; font-size: 0.61rem; }
+  .constellation-node__author { max-width: 7rem; }
+  .constellation-section-label--nearby { align-items: flex-start; flex-wrap: wrap; }
+}
+
 @media (max-width: 600px) {
   .trend-intro { align-items: flex-start; }
   .trend-intro p { max-width: 24rem; font-size: 0.8rem; }
@@ -2455,6 +2562,92 @@ body.feed-active {
   .trend-item__title { font-size: 0.9rem; }
   .trend-item__excerpt { font-size: 0.76rem; }
   .trend-metrics { gap: 0.55rem; font-size: 0.64rem; }
+}
+
+/* Explorar unificado: busca por pessoas, bolhas e temas com ranking real. */
+.explore-unified-page { display: grid; gap: 0.1rem; }
+.explore-section-heading { display: flex; min-width: 0; align-items: end; justify-content: space-between; gap: 0.75rem; margin: 1.5rem 0 0.8rem; }
+.explore-section-heading > div { min-width: 0; }
+.explore-section-heading h2 { margin: 0.3rem 0 0; color: #edf2ed; font-size: 1.05rem; font-weight: 730; letter-spacing: -0.025em; }
+.explore-section-heading > span { flex: 0 0 auto; color: #829087; font-size: 0.7rem; }
+.explore-result-type { display: inline-flex; align-items: center; gap: 0.32rem; color: #9fb4a4; font-size: 0.62rem; font-weight: 760; letter-spacing: 0.08em; text-transform: uppercase; }
+.explore-result-type--trend { color: #dfc98b; }
+.explore-bubble-card { min-width: 0; border: 1px solid rgba(112, 137, 119, 0.28); border-radius: 1.1rem; background: linear-gradient(145deg, #17211b, #121a16); transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
+.explore-bubble-card:hover { transform: translateY(-2px); border-color: rgba(167, 200, 183, 0.6); }
+.explore-bubble-card--trending { border-color: rgba(217, 189, 118, 0.42); box-shadow: inset 0 0 0 1px rgba(217, 189, 118, 0.04); }
+.explore-bubble-card--featured { min-height: 18rem; border-color: rgba(217, 189, 118, 0.52); box-shadow: 0 0 2.6rem rgba(217, 189, 118, 0.08), inset 0 0 0 1px rgba(217, 189, 118, 0.06); }
+.explore-bubble-card__link { display: flex; min-width: 0; height: 100%; flex-direction: column; padding: 1rem; color: inherit; text-decoration: none; }
+.explore-bubble-card--featured .explore-bubble-card__link { padding: 1.3rem; }
+.explore-bubble-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; color: #a7c8b7; font-size: 0.66rem; font-weight: 670; }
+.explore-type-pill { display: inline-flex; align-items: center; gap: 0.25rem; border: 1px solid rgba(145, 166, 151, 0.2); border-radius: 999px; padding: 0.17rem 0.45rem; color: #9ba99f; font-size: 0.6rem; line-height: 1.25; }
+.explore-type-pill--trend { border-color: rgba(217, 189, 118, 0.3); background: rgba(217, 189, 118, 0.1); color: #e2cf94; }
+.explore-bubble-card__image { width: 100%; max-height: 10rem; margin-top: 0.7rem; border-radius: 0.75rem; object-fit: cover; }
+.explore-bubble-card h2 { margin: 0.75rem 0 0.35rem; color: #edf2ed; font-size: 0.98rem; font-weight: 720; line-height: 1.3; overflow-wrap: anywhere; }
+.explore-bubble-card--featured h2 { font-size: 1.3rem; }
+.explore-bubble-card p { display: -webkit-box; overflow: hidden; margin: 0; color: #a2aea5; font-size: 0.78rem; line-height: 1.55; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.explore-bubble-card__footer { display: flex; min-width: 0; align-items: center; gap: 0.7rem; margin-top: auto; padding-top: 0.9rem; color: #89978e; font-size: 0.66rem; }
+.explore-bubble-card__footer > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explore-bubble-card__footer > span:nth-child(2) { display: flex; flex: 0 0 auto; align-items: center; gap: 0.28rem; }
+.explore-bubble-card__open { display: flex; flex: 0 0 auto; align-items: center; gap: 0.2rem; margin-left: auto; color: #b2c7b7; }
+.explore-top-five__layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(15rem, 0.88fr); align-items: stretch; gap: 0.85rem; }
+.explore-top-five__layout > div { min-width: 0; }
+.explore-top-five__layout > ol { display: grid; grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.explore-top-five__layout > ol > li, .explore-top-five__compact-list > li { display: flex; min-width: 0; }
+.explore-top-five__layout > ol .explore-bubble-card { width: 100%; }
+.explore-top-five__layout > ol .explore-bubble-card__link { padding: 0.75rem 0.85rem; }
+.explore-top-five__layout > ol .explore-bubble-card h2 { margin-top: 0.42rem; font-size: 0.82rem; }
+.explore-top-five__layout > ol .explore-bubble-card p { font-size: 0.7rem; -webkit-line-clamp: 2; }
+.explore-top-five--compact { margin-top: 1.5rem; padding-top: 0.9rem; border-top: 1px solid rgba(117, 140, 123, 0.18); }
+.explore-top-five--compact .explore-section-heading { margin-top: 0.1rem; }
+.explore-top-five__compact-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
+.explore-top-five__compact-list .explore-bubble-card { width: 100%; }
+.explore-top-five__compact-list .explore-bubble-card__link { padding: 0.75rem; }
+.explore-top-five__compact-list .explore-bubble-card h2 { font-size: 0.82rem; }
+.explore-top-five__note { margin: 0; color: #89978e; font-size: 0.74rem; }
+.explore-search-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
+.explore-search-grid > * { min-width: 0; }
+.explore-search-grid .explore-bubble-card { min-height: 12rem; }
+.explore-search-result { display: flex; min-width: 0; min-height: 4.5rem; align-items: center; gap: 0.7rem; border: 1px solid rgba(112, 137, 119, 0.28); border-radius: 1rem; padding: 0.7rem 0.85rem; background: #151e19; color: #e7eee8; text-align: left; text-decoration: none; }
+.explore-search-result:hover { border-color: rgba(167, 200, 183, 0.6); background: #19241d; }
+.explore-search-result > img, .explore-search-result__avatar, .explore-search-result__topic-mark { display: grid; width: 2.6rem; height: 2.6rem; flex: 0 0 auto; place-items: center; border: 1px solid rgba(145, 180, 157, 0.28); border-radius: 50%; background: #223128; color: #bad1c0; object-fit: cover; font-size: 0.9rem; font-weight: 700; }
+.explore-search-result__topic-mark { border-radius: 0.85rem; font-size: 1.2rem; }
+.explore-search-result__copy { display: grid; min-width: 0; gap: 0.2rem; }
+.explore-search-result__copy small { color: #92a397; font-size: 0.62rem; }
+.explore-search-result__copy strong { overflow-wrap: anywhere; font-size: 0.8rem; }
+.explore-search-result > svg { flex: 0 0 auto; margin-left: auto; color: #92aa99; }
+.explore-search-grid .explore-search-result--topic { cursor: pointer; }
+.explore-topic-results { margin-top: 0.2rem; }
+.explore-section-heading > button { flex: 0 0 auto; border: 1px solid rgba(145, 166, 151, 0.2); border-radius: 999px; padding: 0.5rem 0.75rem; color: #b6c8ba; font-size: 0.7rem; }
+.explore-topic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
+.explore-unified-empty { display: grid; min-height: 13rem; justify-items: center; align-content: center; gap: 0.55rem; border: 1px dashed rgba(117, 140, 123, 0.3); border-radius: 1.2rem; padding: 1.5rem; background: rgba(20, 29, 24, 0.56); text-align: center; }
+.explore-unified-empty__orb { display: grid; width: 2.8rem; height: 2.8rem; place-items: center; border: 1px solid rgba(145, 180, 157, 0.22); border-radius: 50%; color: #a7c8b7; }
+.explore-unified-empty h2 { margin: 0; color: #e3ebe4; font-size: 0.95rem; }
+.explore-unified-empty p { max-width: 28rem; margin: 0; color: #92a097; font-size: 0.78rem; line-height: 1.5; }
+.explore-unified-empty button { margin-top: 0.3rem; color: #b7d0c0; font-size: 0.75rem; }
+
+@media (max-width: 760px) {
+  .explore-top-five__layout { grid-template-columns: minmax(0, 1fr); }
+  .explore-top-five__layout > ol { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .explore-top-five__layout > ol > li { min-width: 0; }
+  .explore-top-five__layout > ol .explore-bubble-card { min-height: 9rem; }
+  .explore-top-five__layout > ol .explore-bubble-card__open { display: none; }
+  .explore-search-grid, .explore-topic-grid { grid-template-columns: minmax(0, 1fr); }
+  .explore-top-five__compact-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 380px) {
+  .explore-unified-page { gap: 0; }
+  .explore-constellation-heading { gap: 0.55rem; }
+  .explore-constellation-heading__mark { width: 2.35rem; height: 2.35rem; }
+  .explore-constellation-subtitle { max-width: 14rem; font-size: 0.74rem; }
+  .constellation-refresh { min-height: 2.2rem; padding: 0.45rem 0.58rem; }
+  .constellation-refresh span { display: none; }
+  .explore-section-heading { align-items: start; }
+  .explore-section-heading > span { max-width: 7rem; text-align: right; white-space: normal; }
+  .explore-section-heading h2 { font-size: 0.92rem; }
+  .explore-search-result { gap: 0.55rem; padding-inline: 0.65rem; }
+  .explore-bubble-card__footer { flex-wrap: wrap; gap: 0.45rem; }
+  .explore-bubble-card__open { display: none; }
 }
 
 /* Bubble conversation detail: calmer hierarchy and readable controls. */

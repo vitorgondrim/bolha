@@ -638,6 +638,40 @@ exports.getAllBubbles = async (req, res, next) => {
     const skip = (page - 1) * limit;
     const blockedAuthorIds = await getBlockedAuthorIds(req.user?._id);
 
+    if (req.query.subject !== undefined) {
+      if (typeof req.query.subject !== 'string') {
+        return res.status(400).json({ message: 'O tema deve ser texto.' });
+      }
+      const subject = req.query.subject.trim();
+      if (subject.length > 80) return res.status(422).json({ message: 'O tema deve ter no máximo 80 caracteres.' });
+      if (!subject) return res.json({ page, totalPages: 0, total: 0, count: 0, bubbles: [], pagination: { page, limit, hasMore: false } });
+
+      const query = buildPublicBubbleQuery({
+        subject: new RegExp(`^${escapeRegex(subject)}$`, 'i'),
+        expiresAt: { $gt: new Date() },
+        diedAt: null,
+      }, blockedAuthorIds);
+      const [matches, total] = await Promise.all([
+        Bubble.find(query)
+          .populate('author', 'username')
+          .select('-comments')
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Bubble.countDocuments(query),
+      ]);
+      const totalPages = Math.ceil(total / limit);
+      return res.json({
+        page,
+        totalPages,
+        total,
+        count: matches.length,
+        bubbles: maskAnonymousBubbleAuthors(matches, req.user?._id),
+        pagination: { page, limit, hasMore: page < totalPages },
+      });
+    }
+
     if (req.query.q !== undefined) {
       if (typeof req.query.q !== 'string') {
         return res.status(400).json({ message: 'O termo de busca deve ser texto.' });

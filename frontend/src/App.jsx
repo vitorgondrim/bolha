@@ -24,11 +24,11 @@ const CreateBubblePage = lazy(() => import('./pages/CreateBubblePage'));
 const Explore = lazy(() => import('./pages/Explore'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Settings = lazy(() => import('./pages/Settings'));
-const Trending = lazy(() => import('./pages/Trending'));
 const Moderation = lazy(() => import('./pages/Moderation'));
 const VerificationAdmin = lazy(() => import('./pages/VerificationAdmin'));
 const Verification = lazy(() => import('./pages/Verification'));
 const Wallet = lazy(() => import('./pages/Wallet'));
+const DirectMessages = lazy(() => import('./pages/DirectMessages'));
 
 // ============================================================
 // COMPONENTE: LOADING FALLBACK
@@ -79,6 +79,14 @@ function LegacyLoginRedirect() {
   return <Navigate to={destination} replace />;
 }
 
+function LegacyTrendingRedirect() {
+  const [searchParams] = useSearchParams();
+  const params = new URLSearchParams(searchParams);
+  params.delete('tab');
+  params.set('focus', 'trending');
+  return <Navigate to={`/explore?${params.toString()}`} replace />;
+}
+
 // ============================================================
 // COMPONENTE PRINCIPAL: ROTAS
 // ============================================================
@@ -100,10 +108,11 @@ export default function App() {
           <Route path="/bubble/:id" element={<BubbleDetail />} />
           <Route path="/create" element={<CreateBubblePage />} />
           <Route path="/explore" element={<Explore />} />
-          <Route path="/leaked" element={<Navigate to="/trending" replace />} />
+          <Route path="/leaked" element={<LegacyTrendingRedirect />} />
+          <Route path="/trending" element={<LegacyTrendingRedirect />} />
           <Route path="/notifications" element={<Notifications />} />
+          <Route path="/messages" element={<DirectMessages />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/trending" element={<Trending />} />
           <Route path="/moderation" element={<Moderation />} />
           <Route path="/verification" element={<Verification />} />
           <Route path="/admin/verifications" element={<VerificationAdmin />} />

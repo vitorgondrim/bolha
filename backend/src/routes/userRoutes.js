@@ -12,6 +12,7 @@ const { validateObjectIdParam } = require('../middlewares/validateObjectIdParam'
 // 1. ROTAS ESTÁTICAS E ESPECÍFICAS
 router.get('/me', protect, userController.getOwnProfile);
 router.patch('/update', protect, userController.updateProfile);
+router.get('/search', optionalAuth, userController.searchPublicUsers);
 
 // 2. RELACIONAMENTOS
 router.post('/follow/:id', protect, userController.toggleFollow);

@@ -60,7 +60,7 @@ const protect = async (req, res, next) => {
 
     // Campos da sessão e dos contadores usados nas interações protegidas.
     req.user = await User.findById(decoded.id)
-      .select('_id username role email totalSoprosGiven maxBubbleLifeMinutes dailySoprosUsed lastSoproReset verifiedTypes purchasedVerificationExpiresAt');
+      .select('_id username role email totalSoprosGiven maxBubbleLifeMinutes dailySoprosUsed lastSoproReset verifiedTypes purchasedVerificationExpiresAt directMessageNoticeAcceptedAt');
 
     if (!req.user) {
       return res.status(401).json({ message: 'Sessão inválida. Usuário não encontrado.' });

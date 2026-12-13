@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import BubbleHUD from '../components/BubbleHUD';
 import useAuth from '../hooks/useAuth';
 import api from '../services/api';
+import AdminDirectMessageReview from '../components/AdminDirectMessageReview';
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pendentes' },
@@ -74,6 +75,7 @@ export default function Moderation() {
   return (
     <BubbleHUD>
       <main className="mx-auto max-w-3xl space-y-5 pb-10">
+        <AdminDirectMessageReview />
         <header className="glass-card p-6">
           <h1 className="section-heading">🛡️ Moderação</h1>
           <p className="section-description mt-2">Denúncias são privadas e visíveis somente à equipe administrativa.</p>

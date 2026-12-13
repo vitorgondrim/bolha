@@ -113,6 +113,18 @@ const limits = {
     max: 10,
     message: 'Você enviou muitas denúncias. Aguarde um pouco antes de tentar novamente.',
   }),
+
+  directMessage: createUserRateLimiter({
+    windowMs: 60 * 1000,
+    max: 30,
+    message: 'Você enviou mensagens rápido demais. Aguarde um pouco.',
+  }),
+
+  directMessageReport: createUserRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Você enviou muitas denúncias. Aguarde um pouco antes de tentar novamente.',
+  }),
   
   // Autenticação: Ataques de força bruta são barrados agressivamente aqui.
   // 5 tentativas erradas bloqueiam o par IP/Identificador por 15 minutos.

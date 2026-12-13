@@ -12,6 +12,35 @@ const { createNotification } = require('../services/notificationService');
 const { validateProfileUpdate } = require('../validations/profileValidation');
 const logger = require('../utils/logger');
 
+const escapeSearchRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+exports.searchPublicUsers = async (req, res, next) => {
+  try {
+    if (typeof req.query.q !== 'string') {
+      return res.status(400).json({ message: 'O termo de busca deve ser texto.' });
+    }
+    const query = req.query.q.trim().replace(/^@/, '');
+    if (query.length < 2) return res.json({ users: [] });
+    if (query.length > 80) return res.status(422).json({ message: 'A busca deve ter no máximo 80 caracteres.' });
+
+    const blockedIds = req.user?._id
+      ? await UserBlock.distinct('blocked', { blocker: req.user._id })
+      : [];
+    const users = await User.find({
+      username: new RegExp(escapeSearchRegex(query), 'i'),
+      ...(req.user?._id ? { _id: { $ne: req.user._id, $nin: blockedIds } } : {}),
+    })
+      .select('_id username avatarUrl')
+      .sort({ username: 1 })
+      .limit(10)
+      .lean();
+
+    return res.json({ users });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.getOwnProfile = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id).select('-password');
