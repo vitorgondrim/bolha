@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyBubbleCategory, collectLeakedTopicGroups } from './bubbleCategories.js';
+import { classifyBubbleCategory, collectLeakedTopicGroups, getCommonProfileThemeKeys, normalizeProfileTheme, PROFILE_THEME_OPTIONS } from './bubbleCategories.js';
 
 test('classifies sports bubbles in one category despite different subjects', () => {
   assert.equal(classifyBubbleCategory({ subject: 'Basquete e futebol' }).id, 'sports');
@@ -10,6 +10,22 @@ test('classifies sports bubbles in one category despite different subjects', () 
 test('normalizes Portuguese accents and classifies a known topic', () => {
   assert.equal(classifyBubbleCategory({ subject: 'Astronomia', title: 'Anéis de Saturno' }).id, 'science');
   assert.equal(classifyBubbleCategory({ subject: 'Culinária' }).id, 'food');
+});
+
+test('exposes the existing feed categories as profile theme suggestions and normalizes comparisons', () => {
+  assert.ok(PROFILE_THEME_OPTIONS.includes('Natureza e cidade'));
+  assert.equal(normalizeProfileTheme('Praia'), normalizeProfileTheme(' praia '));
+  assert.equal(normalizeProfileTheme('MÚSICA'), normalizeProfileTheme('Musica'));
+});
+
+test('marks only explicitly shared themes for authenticated profile visitors', () => {
+  assert.deepEqual(
+    getCommonProfileThemeKeys(['Praia', 'Música', 'Esportes'], [' praia ', 'Cinema', 'MUSICA'], true),
+    new Set(['praia', 'musica'])
+  );
+  assert.deepEqual(getCommonProfileThemeKeys(['Praia'], ['Música'], true), new Set());
+  assert.deepEqual(getCommonProfileThemeKeys(['Praia'], ['Praia'], false), new Set());
+  assert.deepEqual(getCommonProfileThemeKeys([], ['Praia'], true), new Set());
 });
 
 test('keeps an unfamiliar subject in its own extensible category', () => {

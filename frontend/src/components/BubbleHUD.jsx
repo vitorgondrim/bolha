@@ -1,18 +1,28 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell, Flame, House, LogOut, Plus, Search, Settings, ShieldCheck, ShoppingBag,
+  Bell, Compass, Flame, LogOut, MessageCircle, Plus, Search, Settings, ShieldCheck, ShoppingBag,
 } from 'lucide-react';
 import useAuth from '../hooks/useAuth';
 import useToast from '../hooks/useToast';
 import BrandMark from './BrandMark';
+import {
+  getHudDestinations,
+  getHudUnreadSections,
+  HUD_CREATE_PATH,
+  HUD_PROFILE_PATH,
+  isHudDestinationActive,
+} from '../utils/hudNavigation';
 
-const NAV_ITEMS = [
-  { path: '/feed', icon: House, label: 'Conversas', mobileLabel: 'Conversas' },
-  { path: '/explore', icon: Search, label: 'Explorar', mobileLabel: 'Explorar' },
-  { path: '/trending', icon: Flame, label: 'Assuntos em Alta', mobileLabel: 'Em alta' },
-  { path: '/wallet', icon: ShoppingBag, label: 'Loja geral', mobileLabel: 'Loja' },
-];
+const NAV_ICONS = {
+  map: Compass,
+  explore: Search,
+  trending: Flame,
+  messages: MessageCircle,
+  shop: ShoppingBag,
+  notifications: Bell,
+  moderation: ShieldCheck,
+};
 
 const PAGE_NAMES = {
   '/feed': ['Conversas', 'Ideias se encontram, crescem e seguem adiante.'],
@@ -32,16 +42,14 @@ export default function BubbleHUD({ children }) {
   const { pathname } = useLocation();
   const { user, logout, unreadCount } = useAuth();
   const toast = useToast();
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const footerRef = useRef(null);
+  const navigationToggleRef = useRef(null);
+  const navigationMenuRef = useRef(null);
   const isFeed = pathname === '/feed';
-  const isExplore = pathname === '/explore';
-  const isProfile = pathname === '/profile' || pathname.startsWith('/profile/');
-  const isShop = pathname === '/wallet';
-  const hidePageShortcuts = isProfile
-    || isShop
-    || isExplore
-    || pathname === '/notifications'
-    || pathname === '/trending'
-    || pathname === '/leaked';
+  const isAdmin = user?.role === 'admin';
+  const navItems = getHudDestinations(isAdmin);
+  const unreadSections = getHudUnreadSections({ notifications: unreadCount });
   const page = PAGE_NAMES[pathname] || (pathname.startsWith('/bubble/')
     ? ['Dentro da conversa', 'Uma ideia cresce quando alguém responde.']
     : pathname.startsWith('/profile/') ? ['Perfil', 'Conversas de quem está por aqui.'] : ['Bolha', 'Uma rede social feita para o agora.']);
@@ -50,6 +58,52 @@ export default function BubbleHUD({ children }) {
     () => Math.max(0, limiteDiarioSopros - (user?.dailySoprosUsed ?? 0)),
     [limiteDiarioSopros, user?.dailySoprosUsed],
   );
+
+  useEffect(() => setNavigationOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!navigationOpen) return undefined;
+    const closeOnOutsidePointer = (event) => {
+      if (!footerRef.current?.contains(event.target)) setNavigationOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setNavigationOpen(false);
+      requestAnimationFrame(() => navigationToggleRef.current?.focus());
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [navigationOpen]);
+
+  useEffect(() => {
+    if (!navigationOpen) return undefined;
+    const frame = requestAnimationFrame(() => navigationMenuRef.current?.querySelector('[role="menuitem"]:not([aria-disabled="true"])')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [navigationOpen]);
+
+  const navigateFromMenu = (path) => {
+    setNavigationOpen(false);
+    navigate(path);
+    requestAnimationFrame(() => navigationToggleRef.current?.focus());
+  };
+
+  const handleMenuKeyDown = (event) => {
+    const buttons = [...(navigationMenuRef.current?.querySelectorAll('[role="menuitem"]') || [])];
+    if (!buttons.length) return;
+    const currentIndex = buttons.indexOf(document.activeElement);
+    let nextIndex;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = buttons.length - 1;
+    else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1 + buttons.length) % buttons.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    else return;
+    event.preventDefault();
+    buttons[nextIndex]?.focus();
+  };
 
   const handleLogout = async () => {
     try {
@@ -63,47 +117,6 @@ export default function BubbleHUD({ children }) {
 
   return (
     <div className={`app-shell app-shell--redesign${isFeed ? ' app-shell--feed' : ''}`}>
-      <aside className="app-sidebar" aria-label="Navegação da Bolha">
-        <div className="app-sidebar__identity">
-          <div className="app-sidebar__identity-row">
-            <div className="app-sidebar__brand" aria-label="Bolha"><BrandMark compact /></div>
-          </div>
-          <div className="app-sidebar__divider" aria-hidden="true" />
-          <p className="app-sidebar__caption">SEU ESPAÇO</p>
-        </div>
-        <div className="app-sidebar__workspace">
-          <nav className="app-sidebar__nav">
-            {NAV_ITEMS.map((item) => (
-              <NavItem
-                key={item.path}
-                {...item}
-                active={pathname === item.path || (item.path === '/trending' && pathname === '/leaked') || (item.path === '/wallet' && ['/verification', '/admin/verifications'].includes(pathname))}
-                onClick={() => navigate(item.path)}
-              />
-            ))}
-            <NavItem path="/notifications" icon={Bell} label="Notificações" active={pathname === '/notifications'} badge={unreadCount} onClick={() => navigate('/notifications')} />
-            {user?.role === 'admin' && <NavItem path="/moderation" icon={ShieldCheck} label="Moderação" active={pathname === '/moderation'} onClick={() => navigate('/moderation')} />}
-          </nav>
-        </div>
-        <div className="app-sidebar__footer">
-          <button type="button" onClick={() => navigate('/create')} className="app-sidebar__create">
-            <Plus size={18} aria-hidden="true" /> Começar uma conversa
-          </button>
-          <div className="app-sidebar__divider" aria-hidden="true" />
-          <div className="app-sidebar__note">
-            <span aria-hidden="true">◌</span>
-            <p><strong>Feita para o agora</strong><br />As conversas respiram. As ideias encontram novos caminhos e no fim tudo desaparece.</p>
-          </div>
-          <div className="app-sidebar__divider" aria-hidden="true" />
-          <div className="app-sidebar__account">
-            <button type="button" onClick={() => navigate('/profile')} className="app-sidebar__user">
-              <Avatar user={user} />
-              <span><strong>@{user?.username ?? 'bolha'}</strong><small>{soprosRestantes} sopros hoje</small></span>
-            </button>
-          </div>
-        </div>
-      </aside>
-
       <header className="app-topbar">
         <div className="app-topbar__inner">
           {!isFeed && (
@@ -120,43 +133,110 @@ export default function BubbleHUD({ children }) {
             <span className="app-sopro-chip"><span className="app-sopro-chip__dot" aria-hidden="true" />{soprosRestantes}/{limiteDiarioSopros} <span className={isFeed ? '' : 'hidden sm:inline'}>sopros</span></span>
             <button type="button" onClick={() => navigate('/settings')} className="app-icon-button" aria-label="Configurações" title="Configurações"><Settings size={17} aria-hidden="true" /></button>
             <button type="button" onClick={handleLogout} className="app-icon-button app-icon-button--exit" aria-label="Sair da conta" title="Sair da conta"><LogOut size={17} aria-hidden="true" /></button>
-            {!isFeed && !hidePageShortcuts && (
-              <>
-                <NotificationBadge count={unreadCount} onClick={() => navigate('/notifications')} />
-                <button type="button" onClick={() => navigate('/profile')} className="app-profile-button" aria-label={`Abrir perfil de @${user?.username ?? 'bolha'}`} title="Meu perfil">
-                  <Avatar user={user} /><span className="app-profile-button__name">@{user?.username ?? 'bolha'}</span>
-                  {user?.role === 'admin' && <ShieldCheck size={15} aria-label="Administrador" />}
-                </button>
-              </>
-            )}
           </div>
         </div>
       </header>
 
       <main className={`app-main app-main--redesign${isFeed ? ' app-main--feed' : ''}`}>{children}</main>
 
-      <nav className="app-nav-dock" aria-label="Navegação principal">
-        <div className="app-nav-dock__items">
-          {NAV_ITEMS.map((item) => <NavItem key={item.path} {...item} label={item.mobileLabel} active={pathname === item.path || (item.path === '/trending' && pathname === '/leaked') || (item.path === '/wallet' && ['/verification', '/admin/verifications'].includes(pathname))} onClick={() => navigate(item.path)} />)}
-          <button type="button" onClick={() => navigate('/create')} className="app-create-button" aria-label="Começar uma conversa"><Plus size={20} strokeWidth={2.4} /><span className="app-create-button__label">Criar</span></button>
+      <footer ref={footerRef} className={`app-footer${isFeed ? ' app-footer--feed' : ''}`} aria-label="Ações da conta e navegação">
+        <div className="app-footer__quick-actions">
+          <button type="button" onClick={() => navigate(HUD_PROFILE_PATH)} className="app-footer__profile" aria-label={`Abrir perfil de @${user?.username ?? 'bolha'}`} title="Meu perfil">
+            <Avatar user={user} />
+            <span className="app-footer__profile-copy"><strong>@{user?.username ?? 'bolha'}</strong><small>{soprosRestantes} sopros hoje</small></span>
+            {isAdmin && <ShieldCheck size={14} aria-label="Administrador" />}
+          </button>
+          <button type="button" onClick={() => navigate(HUD_CREATE_PATH)} className="app-footer__create" aria-label="Começar uma conversa" title="Começar uma conversa">
+            <Plus size={19} strokeWidth={2.4} aria-hidden="true" /><span>Começar</span>
+          </button>
         </div>
-      </nav>
+
+        <div className={`app-nav-bubble${navigationOpen ? ' app-nav-bubble--open' : ''}`}>
+          {navigationOpen ? (
+            <nav id="bolha-navigation-menu" ref={navigationMenuRef} className={`app-nav-fan${isAdmin ? ' app-nav-fan--admin' : ''}`} aria-label="Navegação principal" role="menu" onKeyDown={handleMenuKeyDown}>
+              {navItems.map((item) => {
+                const Icon = NAV_ICONS[item.icon];
+                const active = isHudDestinationActive(pathname, item.path);
+                const hasNews = item.path === '/notifications' ? unreadSections.notifications : item.path === null && unreadSections.messages;
+                const className = `app-nav-fan__item${active ? ' app-nav-fan__item--active' : ''}${item.disabled ? ' app-nav-fan__item--disabled' : ''}`;
+                const content = (
+                  <>
+                    <span className="app-nav-fan__icon-wrap">
+                      <Icon size={18} strokeWidth={1.9} aria-hidden="true" />
+                      {hasNews && <span className="app-nav-fan__indicator" aria-hidden="true" />}
+                    </span>
+                    <span>{item.label}</span>
+                    {item.hint && <small>{item.hint}</small>}
+                  </>
+                );
+
+                if (item.disabled) {
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      aria-disabled="true"
+                      aria-label="Mensagens privadas, ainda não disponíveis"
+                      className={className}
+                      title="Mensagens privadas ainda não estão disponíveis na Bolha."
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
+                return (
+                  <button
+                    key={item.path}
+                    type="button"
+                    role="menuitem"
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={hasNews ? `${item.label}, há novidades não lidas` : undefined}
+                    className={className}
+                    onClick={() => navigateFromMenu(item.path)}
+                  >
+                    {content}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <button
+              ref={navigationToggleRef}
+              type="button"
+              className="app-nav-bubble__toggle"
+              aria-label={unreadSections.any ? 'Abrir navegação, há novidades não lidas' : 'Abrir navegação principal'}
+              aria-haspopup="menu"
+              aria-expanded={false}
+              aria-controls="bolha-navigation-menu"
+              title="Navegação"
+              onClick={() => setNavigationOpen(true)}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  setNavigationOpen(true);
+                }
+              }}
+            >
+              <BolhaNavigationIcon />
+              {unreadSections.any && <span className="app-nav-bubble__badge" aria-hidden="true" />}
+            </button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }
 
-function NavItem({ icon: Icon, label, active, onClick, badge }) {
+function BolhaNavigationIcon() {
   return (
-    <button type="button" onClick={onClick} className={`app-nav-item${active ? ' app-nav-item--active' : ''}`} aria-current={active ? 'page' : undefined}>
-      <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
-      <span className="app-nav-item__label">{label}</span>
-      {badge > 0 && <span className="app-nav-item__badge">{badge > 9 ? '9+' : badge}</span>}
-    </button>
+    <svg aria-hidden="true" viewBox="0 0 32 32" fill="none" className="app-nav-bubble__icon">
+      <circle cx="14" cy="18" r="9" stroke="currentColor" strokeWidth="1.7" />
+      <circle cx="20" cy="13" r="6" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="10.5" cy="14" r="2" fill="currentColor" />
+    </svg>
   );
-}
-
-function NotificationBadge({ count = 0, onClick }) {
-  return <button type="button" onClick={onClick} className="app-icon-button" aria-label={count > 0 ? `Notificações, ${count} não lidas` : 'Notificações'} title="Notificações"><Bell size={17} aria-hidden="true" />{count > 0 && <span className="app-notification-count" aria-hidden="true">{count > 9 ? '9+' : count}</span>}</button>;
 }
 
 function Avatar({ user }) {

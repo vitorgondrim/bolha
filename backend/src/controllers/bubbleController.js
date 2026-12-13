@@ -1515,12 +1515,13 @@ exports.getUserBubbles = async (req, res, next) => {
     const skip = (page - 1) * limit;
 
     const canSeeHidden = req.user?.role === 'admin' || String(req.user?._id) === String(userId);
-    const query = withActiveCycle({
+    const visibilityQuery = {
       author: userId,
       isAnonymous: { $ne: true },
-      expiresAt: { $gt: new Date() },
       ...(!canSeeHidden ? { isHiddenByModeration: { $ne: true } } : {}),
-    });
+    };
+    const now = new Date();
+    const query = withActiveCycle({ ...visibilityQuery, expiresAt: { $gt: now } }, now);
     const bubbles = await Bubble.find(query)
       .populate('author', 'username')
       .select('-comments')
@@ -1529,11 +1530,15 @@ exports.getUserBubbles = async (req, res, next) => {
       .limit(limit)
       .lean();
       
-    const total = await Bubble.countDocuments(query);
+    const [total, expiredCount] = await Promise.all([
+      Bubble.countDocuments(query),
+      Bubble.countDocuments({ ...visibilityQuery, expiresAt: { $lte: now } }),
+    ]);
     return res.json({
       page,
       totalPages: Math.ceil(total / limit),
       total,
+      expiredCount,
       bubbles: maskAnonymousBubbleAuthors(bubbles, req.user?._id),
     });
   } catch (error) {

@@ -43,6 +43,21 @@ const CATEGORY_RULES = [
   },
 ];
 
+export const PROFILE_THEME_OPTIONS = CATEGORY_RULES.map(({ label }) => label);
+
+export const normalizeProfileTheme = (theme = '') => String(theme)
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLocaleLowerCase('pt-BR')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .trim();
+
+export const getCommonProfileThemeKeys = (profileThemes = [], viewerThemes = [], isAuthenticated = false) => {
+  if (!isAuthenticated) return new Set();
+  const viewerKeys = new Set(viewerThemes.map(normalizeProfileTheme).filter(Boolean));
+  return new Set(profileThemes.map(normalizeProfileTheme).filter((theme) => theme && viewerKeys.has(theme)));
+};
+
 const GENERIC_SUBJECTS = new Set(['', 'geral', 'ideia', 'pergunta', 'outro', 'outros']);
 
 const normalize = (value = '') => String(value)

@@ -52,6 +52,7 @@ export function AuthProvider({ children }) {
       avatarUrl: fullUser.avatarUrl,
       coverUrl: fullUser.coverUrl,
       bio: fullUser.bio,
+      commonThemes: fullUser.commonThemes || [],
       verificationTypes: fullUser.verificationTypes || [],
       dailySoprosUsed: fullUser.dailySoprosUsed || 0,
       bubblesCreated: fullUser.totalBubblesCreated || 0,

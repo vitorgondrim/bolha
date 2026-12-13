@@ -394,7 +394,7 @@ export default function Feed() {
               </button>
             </div>
             {(bubbleQuery.trim() ? searchResults.length > selected.length || searchHasMore : categoryBubbles.length > selected.length || hasNextPage) && (
-              <button data-map-ui="true" type="button" onClick={loadMore} disabled={bubbleQuery.trim() ? searchLoading : isFetchingNextPage} className="absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-lg disabled:opacity-60 sm:bottom-5">
+              <button data-map-ui="true" type="button" onClick={loadMore} disabled={bubbleQuery.trim() ? searchLoading : isFetchingNextPage} className="feed-stage__load-more absolute left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-lg disabled:opacity-60">
                 {(bubbleQuery.trim() ? searchLoading : isFetchingNextPage) ? 'Carregando conversas…' : 'Mostrar mais conversas'}
               </button>
             )}

@@ -101,6 +101,10 @@ const userSchema = new mongoose.Schema({
     maxlength: [160, 'A biografia não pode conter mais de 160 caracteres.'],
     default: '',
   },
+  commonThemes: {
+    type: [{ type: String, trim: true, maxlength: 40 }],
+    default: [],
+  },
   coverUrl: {
     type: String,
     default: null,

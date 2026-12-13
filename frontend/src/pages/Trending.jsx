@@ -80,7 +80,7 @@ export default function Trending() {
             <h1 id="trend-title">Conversas em movimento</h1>
             <p>Veja quais ideias estão reunindo mais gente e cruzando novas bolhas.</p>
           </div>
-          <button type="button" onClick={() => fetchTrending({ quiet: true })} disabled={refreshing || loading} className="trend-refresh">
+          <button type="button" onClick={() => fetchTrending({ quiet: true })} disabled={refreshing || loading} className="trend-refresh" aria-label={refreshing ? 'Atualizando assuntos em alta' : 'Atualizar assuntos em alta'}>
             <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
             <span>{refreshing ? 'Atualizando' : 'Atualizar'}</span>
           </button>

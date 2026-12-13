@@ -20,6 +20,7 @@ import HierarchyIndicator from '../components/HierarchyIndicator';
 import VerifiedBadge from '../components/VerifiedBadge';
 import api from '../services/api';
 import { Pencil, Wind, Droplets, TrendingUp, Medal } from 'lucide-react';
+import { PROFILE_THEME_OPTIONS, getCommonProfileThemeKeys, normalizeProfileTheme } from '../utils/bubbleCategories';
 
 const TABS = [
   { id: 'soprando', name: 'Ativas' },
@@ -56,11 +57,15 @@ export default function Profile() {
   const [editProfileModal, setEditProfileModal] = useState(false);
   const [editCoverModal, setEditCoverModal] = useState(false);
   const [bioText, setBioText] = useState('');
+  const [commonThemes, setCommonThemes] = useState([]);
+  const [customThemeInput, setCustomThemeInput] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
   const [coverUrlInput, setCoverUrlInput] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
   const coverInputRef = useRef(null);
   const [profileBubbles, setProfileBubbles] = useState([]);
+  const [expiredBubbleCount, setExpiredBubbleCount] = useState(null);
   const [loadingBubbles, setLoadingBubbles] = useState(false);
   const [bubblesError, setBubblesError] = useState(null);
 
@@ -73,6 +78,12 @@ export default function Profile() {
   const animatedImageNote = isProfileVerified
     ? 'GIFs animados estão liberados para sua conta verificada.'
     : 'GIFs animados são exclusivos de contas verificadas.';
+  const profileThemes = Array.isArray(profileData?.user?.commonThemes) ? profileData.user.commonThemes : [];
+  const commonThemeKeys = getCommonProfileThemeKeys(
+    profileThemes,
+    currentUser?.commonThemes || [],
+    Boolean(currentUser) && !isMyProfile
+  );
 
   // 🔥 Reset completo ao trocar de perfil: limpa estado anterior e faz scroll ao topo
   useEffect(() => {
@@ -80,6 +91,7 @@ export default function Profile() {
     setProfileData(null);
     setActiveTab('soprando');
     setProfileBubbles([]);
+    setExpiredBubbleCount(null);
     setBubblesError(null);
 
     const fetchProfile = async () => {
@@ -88,6 +100,7 @@ export default function Profile() {
         const res = await api.get(url);
         setProfileData(res.data);
         setBioText(res.data.user?.bio || '');
+        setCommonThemes(Array.isArray(res.data.user?.commonThemes) ? res.data.user.commonThemes : []);
         setIsFollowing(res.data.user?.isFollowing || false);
         // 🔥 Scroll suave para o topo da página
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -106,6 +119,7 @@ export default function Profile() {
     try {
       const res = await api.get(`/bubbles/user/${profileData.user._id}?limit=100`);
       setProfileBubbles(res.data.bubbles || []);
+      setExpiredBubbleCount(Number.isInteger(res.data.expiredCount) ? res.data.expiredCount : null);
     } catch {
       toast.error('Não foi possível carregar as bolhas do perfil.');
       setBubblesError('Não foi possível carregar as bolhas do perfil.');
@@ -116,11 +130,6 @@ export default function Profile() {
   }, [profileData?.user?._id]);
 
   useEffect(() => { fetchProfileBubbles(); }, [fetchProfileBubbles]);
-
-  const expiredBubbles = useMemo(() => {
-    const now = new Date();
-    return profileBubbles.filter((b) => new Date(b.expiresAt) < now);
-  }, [profileBubbles]);
 
   const popularBubbles = useMemo(() => {
     return [...profileBubbles].sort((a, b) => (b.likes?.length || 0) - (a.likes?.length || 0)).slice(0, 10);
@@ -181,16 +190,56 @@ export default function Profile() {
   };
 
   const handleSaveProfile = async () => {
+    if (![0, 3, 4].includes(commonThemes.length)) {
+      toast.error('Escolha nenhum tema ou selecione 3 ou 4 temas.');
+      return;
+    }
+    setSavingProfile(true);
     try {
-      await api.patch('/users/update', { bio: bioText });
-      setProfileData((prev) => ({ ...prev, user: { ...prev.user, bio: bioText } }));
+      const res = await api.patch('/users/update', { bio: bioText, commonThemes });
+      const savedThemes = Array.isArray(res.data.user?.commonThemes) ? res.data.user.commonThemes : commonThemes;
+      setProfileData((prev) => ({ ...prev, user: { ...prev.user, bio: bioText, commonThemes: savedThemes } }));
       setEditProfileModal(false);
-      const updatedUser = { ...currentUser, bio: bioText };
+      const updatedUser = { ...currentUser, bio: bioText, commonThemes: savedThemes };
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       if (refreshUser) await refreshUser();
-    } catch {
-      toast.error('Erro ao atualizar perfil');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Erro ao atualizar perfil');
+    } finally {
+      setSavingProfile(false);
     }
+  };
+
+  const toggleProfileTheme = (theme) => {
+    const themeKey = normalizeProfileTheme(theme);
+    const existingIndex = commonThemes.findIndex((selected) => normalizeProfileTheme(selected) === themeKey);
+    if (existingIndex >= 0) {
+      setCommonThemes(commonThemes.filter((_, index) => index !== existingIndex));
+      return;
+    }
+    if (commonThemes.length >= 4) {
+      toast.error('Você pode escolher no máximo 4 temas.');
+      return;
+    }
+    setCommonThemes([...commonThemes, theme]);
+  };
+
+  const addCustomTheme = () => {
+    const theme = customThemeInput.trim().replace(/\s+/g, ' ');
+    if (theme.length < 2 || theme.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N}\s&+.'’-]{1,39}$/u.test(theme)) {
+      toast.error('Digite um tema de 2 a 40 letras ou números.');
+      return;
+    }
+    if (commonThemes.some((selected) => normalizeProfileTheme(selected) === normalizeProfileTheme(theme))) {
+      toast.error('Esse tema já foi escolhido.');
+      return;
+    }
+    if (commonThemes.length >= 4) {
+      toast.error('Você pode escolher no máximo 4 temas.');
+      return;
+    }
+    setCommonThemes([...commonThemes, theme]);
+    setCustomThemeInput('');
   };
 
   const handleAvatarUpload = async (e) => {
@@ -308,6 +357,23 @@ export default function Profile() {
                 <p className="mt-2 max-w-2xl whitespace-pre-wrap break-words text-sm leading-6 text-[#a3b1a8]">
                   {user.bio || (isMyProfile ? 'Conte um pouco sobre você.' : 'Este perfil ainda não tem uma apresentação.')}
                 </p>
+                {profileThemes.length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Temas escolhidos">
+                    <span className="mr-1 text-xs font-medium text-[#89978e]">Temas</span>
+                    {profileThemes.map((theme, index) => {
+                      const isCommonTheme = commonThemeKeys.has(normalizeProfileTheme(theme));
+                      return (
+                        <span
+                          key={`${normalizeProfileTheme(theme)}-${index}`}
+                          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs ${isCommonTheme ? 'border-[#89b9a0]/50 bg-[#294334] text-[#d6f0df]' : 'border-[#35463b] bg-[#1c2921] text-[#b6c7ba]'}`}
+                        >
+                          {theme}
+                          {isCommonTheme && <span className="rounded-full bg-[#89b9a0]/15 px-2 py-0.5 text-[10px] font-semibold">Em comum</span>}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
                   {[
                     ['Seguidores', user.followerCount || 0],
@@ -327,7 +393,12 @@ export default function Profile() {
                   <>
                     <button
                       type="button"
-                      onClick={() => setEditProfileModal(true)}
+                      onClick={() => {
+                        setBioText(user.bio || '');
+                        setCommonThemes(profileThemes);
+                        setCustomThemeInput('');
+                        setEditProfileModal(true);
+                      }}
                       className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#43564a] bg-[#202c25] px-4 text-sm font-semibold text-[#dfe8e0] transition hover:bg-[#2a392f]"
                     >
                       <Pencil size={14} aria-hidden="true" /> Editar perfil
@@ -379,9 +450,9 @@ export default function Profile() {
             <h2 className="text-base font-semibold text-[#e7eee8]">Conversas</h2>
             <span className="text-xs text-[#75847b]">{profileBubbles.length} no total</span>
           </div>
-          <div className="flex gap-1 overflow-x-auto rounded-xl border border-[#2e3a33] bg-[#101715]/70 p-1">
+          <div className="profile-tabs flex gap-1 overflow-x-auto rounded-xl border border-[#2e3a33] bg-[#101715]/70 p-1">
             {TABS.map((tab) => {
-              const count = tab.id === 'soprando' ? activeBubbles?.length || 0 : tab.id === 'estouradas' ? expiredBubbles.length : tab.id === 'populares' ? popularBubbles.length : recentBubbles.length;
+              const count = tab.id === 'soprando' ? activeBubbles?.length || 0 : tab.id === 'estouradas' ? expiredBubbleCount : tab.id === 'populares' ? popularBubbles.length : recentBubbles.length;
               return (
                 <button
                   key={tab.id}
@@ -436,22 +507,19 @@ export default function Profile() {
           {/* Aba: Estouradas */}
           {activeTab === 'estouradas' && (loadingBubbles ? (
             <div className="text-center py-12 text-slate-500 animate-pulse">⏳ Carregando...</div>
-          ) : expiredBubbles.length === 0 ? (
+          ) : expiredBubbleCount === null ? (
+            <div role="status" className="text-center py-12 text-slate-500 rounded-2xl bg-slate-900/30">
+              <p className="text-sm">Não foi possível consultar as bolhas estouradas.</p>
+            </div>
+          ) : expiredBubbleCount === 0 ? (
             <div className="text-center py-12 text-slate-500 rounded-2xl bg-slate-900/30">
               <div className="text-4xl mb-2">💤</div>
-              <p className="text-sm">Nenhuma bolha estourou ainda</p>
-              <p className="text-xs mt-1">Suas bolhas estão todas vivas!</p>
+              <p className="text-sm">Nenhuma bolha estourada</p>
             </div>
           ) : (
-            expiredBubbles.map((bubble) => (
-              <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
-                <div className="rounded-2xl border border-[#2e3a33] bg-[#121a16] p-4 opacity-75">
-                  {bubble.title && <h4 className="text-slate-400 font-medium text-sm mb-1 line-clamp-1">{bubble.title}</h4>}
-                  <p className="text-slate-500 text-sm line-clamp-2">{bubble.content}</p>
-                  <div className="mt-2 text-[10px] text-slate-600">💥 Estourou em {new Date(bubble.expiresAt).toLocaleDateString()}</div>
-                </div>
-              </HierarchyIndicator>
-            ))
+            <div className="rounded-2xl border border-[#2e3a33] bg-[#121a16] px-5 py-6 text-center text-sm text-[#a3b1a8]">
+              {expiredBubbleCount} {expiredBubbleCount === 1 ? 'bolha estourada' : 'bolhas estouradas'}
+            </div>
           ))}
 
           {/* Aba: Populares */}
@@ -541,7 +609,7 @@ export default function Profile() {
       {/* MODAL: EDITAR PERFIL */}
       {editProfileModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl bg-slate-900/95 border border-slate-700 p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-slate-900/95 border border-slate-700 p-6 shadow-2xl">
             <h2 className="text-xl font-bold text-white mb-4">✏️ Editar perfil</h2>
             <div className="space-y-4">
               <div>
@@ -563,10 +631,68 @@ export default function Profile() {
                 <textarea value={bioText} onChange={(e) => setBioText(e.target.value.slice(0, 150))} maxLength={150} rows={3} placeholder="Conte algo sobre você..." className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2 text-white text-sm placeholder-slate-500 outline-none focus:border-[#7c3aed] resize-none" />
                 <div className="text-right text-[10px] text-slate-500 mt-1">{bioText.length}/150</div>
               </div>
+              <fieldset className="space-y-3 rounded-2xl border border-slate-700 p-4">
+                <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-300">Temas em comum</legend>
+                <p className="text-xs leading-5 text-slate-400">Escolha 3 ou 4 temas, ou deixe vazio. As sugestões são categorias do Bolha; você também pode escrever um tema específico.</p>
+                <div className="flex flex-wrap gap-2">
+                  {PROFILE_THEME_OPTIONS.map((theme) => {
+                    const selected = commonThemes.some((item) => normalizeProfileTheme(item) === normalizeProfileTheme(theme));
+                    return (
+                      <button
+                        key={theme}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleProfileTheme(theme)}
+                        className={`rounded-full border px-3 py-1.5 text-xs transition ${selected ? 'border-[#89b9a0] bg-[#294334] text-[#e0f2e5]' : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-slate-500'}`}
+                      >
+                        {theme}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customThemeInput}
+                    onChange={(event) => setCustomThemeInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        addCustomTheme();
+                      }
+                    }}
+                    maxLength={40}
+                    placeholder="Outro tema, por exemplo Praia"
+                    aria-label="Adicionar tema personalizado"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#7c3aed]"
+                  />
+                  <button type="button" onClick={addCustomTheme} className="rounded-xl border border-slate-700 px-3 text-sm text-slate-200 hover:bg-slate-800">Adicionar</button>
+                </div>
+                {commonThemes.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {commonThemes.map((theme, index) => (
+                      <button
+                        key={`${normalizeProfileTheme(theme)}-${index}`}
+                        type="button"
+                        onClick={() => toggleProfileTheme(theme)}
+                        aria-label={`Remover ${theme}`}
+                        className="rounded-full bg-[#26352c] px-3 py-1.5 text-xs text-[#dce9df] hover:bg-rose-950/60 hover:text-rose-200"
+                      >
+                        {theme} <span aria-hidden="true">×</span>
+                      </button>
+                    ))}
+                    <button type="button" onClick={() => setCommonThemes([])} className="px-2 text-xs text-slate-400 underline hover:text-white">Limpar todos</button>
+                  </div>
+                )}
+                <p role="status" className={`text-xs ${[0, 3, 4].includes(commonThemes.length) ? 'text-slate-400' : 'text-amber-300'}`}>
+                  {commonThemes.length === 0 ? 'Nenhum tema selecionado.' : `${commonThemes.length} de 4 temas selecionados.`}
+                  {![0, 3, 4].includes(commonThemes.length) && ' Selecione 3 ou 4, ou limpe todos.'}
+                </p>
+              </fieldset>
             </div>
             <div className="flex gap-3 mt-6">
               <button onClick={() => setEditProfileModal(false)} className="flex-1 rounded-2xl border border-slate-700 py-2 text-slate-300 hover:bg-slate-800 transition">Cancelar</button>
-              <button onClick={handleSaveProfile} className="btn-primary flex-1">Salvar</button>
+              <button onClick={handleSaveProfile} disabled={savingProfile || ![0, 3, 4].includes(commonThemes.length)} className="btn-primary flex-1 disabled:cursor-not-allowed disabled:opacity-50">{savingProfile ? 'Salvando...' : 'Salvar'}</button>
             </div>
           </div>
         </div>
