@@ -8,6 +8,7 @@
 const multer = require('multer');
 const path = require('path');
 const cloudinary = require('cloudinary').v2;
+const logger = require('../utils/logger');
 const {
   isGifProfileImageFile,
   hasActiveProfileVerification,
@@ -80,6 +81,41 @@ const uploadToCloudinary = (fileBuffer, folder) => {
     );
 
     uploadStream.end(fileBuffer);
+  });
+};
+
+// Converte metadados conhecidos do SDK em categorias seguras. Nunca use a
+// mensagem, stack ou qualquer texto bruto do erro nos logs.
+const classifyCloudinaryUploadError = (error) => {
+  const rawStatus = error?.http_code ?? error?.statusCode ?? error?.status;
+  const status = Number.isInteger(Number(rawStatus)) && Number(rawStatus) >= 100 && Number(rawStatus) <= 599
+    ? Number(rawStatus)
+    : null;
+  const code = typeof error?.code === 'string' ? error.code.toUpperCase() : '';
+
+  if (status === 401 || status === 403 || code === 'ENOTAUTHORIZED') {
+    return { status, category: 'autenticacao' };
+  }
+  if (['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNABORTED'].includes(code) || error?.name === 'TimeoutError') {
+    return { status, category: 'timeout' };
+  }
+  if (['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) {
+    return { status, category: 'rede' };
+  }
+  if ([413, 420, 429].includes(status)) {
+    return { status, category: 'limite' };
+  }
+  if ([400, 415, 422].includes(status)) {
+    return { status, category: 'formato' };
+  }
+  return { status, category: 'desconhecido' };
+};
+
+const respondToCloudinaryUploadFailure = (res, uploadError) => {
+  logger.warn('Falha no upload ao Cloudinary', classifyCloudinaryUploadError(uploadError));
+  return res.status(502).json({
+    message: 'Serviço de imagens temporariamente indisponível. Tente novamente em alguns instantes.',
+    code: 'CLOUDINARY_UPLOAD_FAILED',
   });
 };
 
@@ -177,10 +213,7 @@ const handleSingleUpload = (fieldName, folder, { requireVerificationForGif = fal
         cloudinaryResult = await uploadToCloudinary(req.file.buffer, folder);
       } catch (uploadError) {
         // Graceful Degradation: não expõe detalhes de infraestrutura
-        return res.status(502).json({
-          message: 'Serviço de imagens temporariamente indisponível. Tente novamente em alguns instantes.',
-          code: 'CLOUDINARY_UPLOAD_FAILED',
-        });
+        return respondToCloudinaryUploadFailure(res, uploadError);
       }
 
       // Enriquece req.file com dados do Cloudinary para uso nos controllers
@@ -228,4 +261,6 @@ module.exports = {
   // Utilitários expostos para uso em controllers
   cloudinary,
   deleteFromCloudinary,
+  classifyCloudinaryUploadError,
+  respondToCloudinaryUploadFailure,
 };
