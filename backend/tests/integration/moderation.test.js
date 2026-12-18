@@ -142,11 +142,16 @@ describe('Content reports and feed hiding', () => {
     expect(hideResponse.status).toBe(200);
     expect((await Bubble.findById(bubble._id)).isHiddenByModeration).toBe(true);
     expect((await request(app).get('/api/bubbles')).body.bubbles).toHaveLength(0);
-    expect((await request(app).get(`/api/bubbles/${bubble._id}`)).status).toBe(404);
+    expect((await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${reporter.token}`)).status).toBe(404);
+    await request(app).get(`/api/bubbles/${bubble._id}`).expect(401);
+    await request(app).get(`/api/bubbles/user/${author.user._id}`).expect(401);
+    await request(app).get(`/api/users/${author.user.username}`).expect(401);
     expect((await request(app)
-      .get(`/api/bubbles/user/${author.user._id}`)).body.bubbles).toHaveLength(0);
+      .get(`/api/bubbles/user/${author.user._id}`)
+      .set('Authorization', `Bearer ${reporter.token}`)).body.bubbles).toHaveLength(0);
     expect((await request(app)
-      .get(`/api/users/${author.user.username}`)).body.activeBubbles).toHaveLength(0);
+      .get(`/api/users/${author.user.username}`)
+      .set('Authorization', `Bearer ${reporter.token}`)).body.activeBubbles).toHaveLength(0);
     expect((await request(app)
       .patch(`/api/bubbles/${bubble._id}/like`)
       .set('Authorization', `Bearer ${reporter.token}`)).status).toBe(404);
@@ -163,7 +168,7 @@ describe('Content reports and feed hiding', () => {
       .send({ status: 'resolved', action: 'restore' });
     expect(restoreResponse.status).toBe(200);
     expect((await Bubble.findById(bubble._id)).isHiddenByModeration).toBe(false);
-    expect((await request(app).get(`/api/bubbles/${bubble._id}`)).status).toBe(200);
+    expect((await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${reporter.token}`)).status).toBe(200);
   });
 
   it('hides comments from public pages and restores their visible count', async () => {
@@ -197,10 +202,12 @@ describe('Content reports and feed hiding', () => {
       .send({ status: 'resolved', action: 'hide' });
     expect(repeatedHideResponse.status).toBe(200);
     expect((await Bubble.findById(bubble._id)).hiddenCommentsCount).toBe(1);
-    const publicDetail = await request(app).get(`/api/bubbles/${bubble._id}`);
+    await request(app).get(`/api/bubbles/${bubble._id}`).expect(401);
+    await request(app).get(`/api/bubbles/${bubble._id}/comments`).expect(401);
+    const publicDetail = await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${reporter.token}`);
     expect(publicDetail.body.bubble.comments).toHaveLength(0);
     expect(publicDetail.body.bubble.commentsCount).toBe(0);
-    const publicProfile = await request(app).get(`/api/users/${author.user.username}`);
+    const publicProfile = await request(app).get(`/api/users/${author.user.username}`).set('Authorization', `Bearer ${reporter.token}`);
     expect(publicProfile.body.activeBubbles[0].commentsCount).toBe(0);
     expect(publicProfile.body.activeBubbles[0]).not.toHaveProperty('hiddenCommentsCount');
     expect((await request(app)
@@ -221,7 +228,7 @@ describe('Content reports and feed hiding', () => {
       .send({ status: 'resolved', action: 'restore' });
     expect(repeatedRestoreResponse.status).toBe(200);
     expect((await Bubble.findById(bubble._id)).hiddenCommentsCount).toBe(0);
-    const restoredDetail = await request(app).get(`/api/bubbles/${bubble._id}`);
+    const restoredDetail = await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${reporter.token}`);
     expect(restoredDetail.body.bubble.comments).toHaveLength(1);
     expect(restoredDetail.body.bubble.commentsCount).toBe(1);
   });

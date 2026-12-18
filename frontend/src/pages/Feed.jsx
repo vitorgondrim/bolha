@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LocateFixed, MessageCircle, Move, Search } from 'lucide-react';
 import BubbleHUD from '../components/BubbleHUD';
 import { useBubbles } from '../hooks/useBubbles';
-import { layoutFeedBubbles, selectFeedBubbles } from '../utils/feedLayout';
+import { getMobileMapCamera, layoutFeedBubbles, selectFeedBubbles } from '../utils/feedLayout';
 import api from '../services/api';
+import CreateBubblePage from './CreateBubblePage';
+import useAuth from '../hooks/useAuth';
+import { accessLocation } from '../utils/accessDestination';
 
 const CATEGORY_COLORS = {
   sports: '#63c9aa', technology: '#78a7ff', science: '#b39aff', food: '#f0b77e',
@@ -86,10 +89,16 @@ function FloatingBubble({ node, index, reducedMotion, onOpen }) {
 
 export default function Feed() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { signed, user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const createOpen = searchParams.get('panel') === 'create';
   const reducedMotion = useReducedMotion();
   const stageRef = useRef(null);
   const pointerRef = useRef(null);
   const draggedRef = useRef(false);
+  const cameraRef = useRef({ x: 0, y: 0 });
+  const centeredViewportRef = useRef('');
   const topicInputRef = useRef(null);
   const [bubbleQuery, setBubbleQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -102,7 +111,13 @@ export default function Feed() {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth || 1280, height: window.innerHeight || 720 }));
-  const { bubbles: rootBubbles, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage, refetch } = useBubbles({ autoLoad: false });
+  const { bubbles: rootBubbles, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage, refetch } = useBubbles({
+    autoLoad: false, publicView: !signed, viewerId: user?.id,
+  });
+
+  useEffect(() => {
+    if (createOpen && !signed) navigate(accessLocation(location), { replace: true });
+  }, [createOpen, signed, location, navigate]);
 
   useEffect(() => {
     document.body.classList.add('feed-active');
@@ -124,14 +139,16 @@ export default function Feed() {
     width: Math.round(viewport.width * 1.7),
     height: Math.round(viewport.height * 1.7),
   }), [viewport]);
-  const centerMap = useCallback(() => setPan({ x: 0, y: 0 }), []);
-  useEffect(() => {
-    centerMap();
-  }, [viewport.width, viewport.height, centerMap]);
+  const centerMap = useCallback(() => setPan(cameraRef.current), []);
   const handlePointerDown = (event) => {
-    if (event.button !== 0 || event.target.closest('[data-map-ui]')) return;
+    if (event.target.closest('[data-map-ui]')) {
+      draggedRef.current = false;
+      return;
+    }
+    if (event.button !== 0) return;
     pointerRef.current = {
       id: event.pointerId,
+      pointerType: event.pointerType,
       captureTarget: event.target,
       startX: event.clientX,
       startY: event.clientY,
@@ -139,7 +156,11 @@ export default function Feed() {
       originY: pan.y,
     };
     draggedRef.current = false;
-    if (event.target.setPointerCapture) event.target.setPointerCapture(event.pointerId);
+    try {
+      event.target.setPointerCapture?.(event.pointerId);
+    } catch {
+      // O ponteiro pode já ter sido liberado pelo navegador.
+    }
   };
   const handlePointerMove = (event) => {
     const pointer = pointerRef.current;
@@ -164,7 +185,7 @@ export default function Feed() {
     if (pointer.captureTarget.hasPointerCapture?.(event.pointerId)) {
       pointer.captureTarget.releasePointerCapture(event.pointerId);
     }
-    if (draggedRef.current) {
+    if (draggedRef.current && pointer.pointerType !== 'touch') {
       window.setTimeout(() => { draggedRef.current = false; }, 0);
     }
   };
@@ -175,6 +196,10 @@ export default function Feed() {
   };
   const handleMapClickCapture = (event) => {
     if (!draggedRef.current) return;
+    if (event.detail === 0 || event.target.closest('[data-map-ui]')) {
+      draggedRef.current = false;
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     draggedRef.current = false;
@@ -204,7 +229,7 @@ export default function Feed() {
     setSearchHasMore(false);
     const timer = setTimeout(async () => {
       try {
-        const response = await api.get('/bubbles', { params: { q: query, page: 1, limit: 50 } });
+        const response = await api.get('/bubbles', { params: { q: query, page: 1, limit: 50 }, skipAuthRedirect: !signed });
         if (!cancelled) {
           setSearchResults(response.data.bubbles || []);
           setSearchHasMore(Boolean(response.data.pagination?.hasMore));
@@ -220,14 +245,26 @@ export default function Feed() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [bubbleQuery, searchRetryKey]);
+  }, [bubbleQuery, searchRetryKey, signed]);
 
   const conversations = useMemo(() => flattenConversations(rootBubbles), [rootBubbles]);
   const categoryBubbles = bubbleQuery.trim() ? searchResults : conversations;
   const selected = useMemo(() => selectFeedBubbles(categoryBubbles, visibleLimit), [categoryBubbles, visibleLimit]);
   const mapInsets = Math.round((worldSize.height - viewport.height) / 2 + 96);
   const positions = useMemo(() => layoutFeedBubbles(selected, worldSize, { topInset: mapInsets, bottomInset: mapInsets }), [selected, worldSize, mapInsets]);
-  const handleOpen = useCallback((id) => navigate(`/bubble/${id}`), [navigate]);
+  const initialCamera = useMemo(() => {
+    const mobile = viewport.width <= 767 || (viewport.height <= 500 && window.matchMedia('(pointer: coarse)').matches);
+    return mobile ? getMobileMapCamera(positions, worldSize, viewport) : { x: 0, y: 0 };
+  }, [positions, worldSize, viewport]);
+  useEffect(() => {
+    cameraRef.current = initialCamera;
+    const key = `${viewport.width}x${viewport.height}`;
+    if (positions.length && centeredViewportRef.current !== key) {
+      centeredViewportRef.current = key;
+      centerMap();
+    }
+  }, [initialCamera, viewport.width, viewport.height, positions.length, centerMap]);
+  const handleOpen = useCallback((id) => navigate(`/bubble/${id}`, signed ? { state: { backgroundLocation: location } } : undefined), [navigate, location, signed]);
   const handleBubbleSearch = (event) => {
     event.preventDefault();
     if (!bubbleQuery.trim()) {
@@ -247,7 +284,7 @@ export default function Feed() {
       const nextPage = searchPage + 1;
       setSearchLoading(true);
       try {
-        const response = await api.get('/bubbles', { params: { q: bubbleQuery.trim(), page: nextPage, limit: 50 } });
+        const response = await api.get('/bubbles', { params: { q: bubbleQuery.trim(), page: nextPage, limit: 50 }, skipAuthRedirect: !signed });
         setSearchResults((previous) => [...previous, ...(response.data.bubbles || [])]);
         setSearchPage(nextPage);
         setSearchHasMore(Boolean(response.data.pagination?.hasMore));
@@ -280,6 +317,11 @@ export default function Feed() {
         className={`feed-stage relative h-[100dvh] min-h-[34rem] w-full overflow-hidden bg-[#10171b] ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         style={{ backgroundImage: 'radial-gradient(ellipse at 53% 48%, rgba(81, 111, 102, 0.2), transparent 58%)', touchAction: 'none' }}
       >
+        {searchParams.get('notice') === 'bubble-expired' && (
+          <div data-map-ui="true" role="status" className="absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full border border-white/15 bg-[#17211c] px-4 py-2 text-center text-sm text-slate-200">
+            Essa bolha já expirou ou não está mais disponível.
+          </div>
+        )}
         <section data-map-ui="true" aria-label="Pesquisar bolhas publicadas" className="absolute left-5 top-4 z-40">
           <form role="search" aria-label="Pesquisar bolhas publicadas" onSubmit={handleBubbleSearch} className="feed-stage__filter flex h-10 w-[min(16rem,calc(100vw-8rem))] items-center gap-2 rounded-full border border-white/[0.09] bg-[#17211c]/95 px-3.5 text-sm text-slate-300 shadow-sm transition-colors focus-within:border-emerald-100/30">
             <button type="submit" aria-label="Pesquisar bolhas" title="Pesquisar bolhas" className="shrink-0 text-slate-400 transition-colors hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50 rounded-full">
@@ -350,7 +392,7 @@ export default function Feed() {
             <p className="max-w-sm text-sm text-slate-300">{bubbleQuery.trim()
               ? `Nenhuma bolha publicada encontrada para “${bubbleQuery.trim()}”.`
               : 'Ainda não há conversas. Uma ideia pode ser a primeira.'}</p>
-            {!bubbleQuery.trim() && <button data-map-ui="true" type="button" onClick={() => navigate('/create')} className="rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white">Criar uma bolha</button>}
+            {!bubbleQuery.trim() && <button data-map-ui="true" type="button" onClick={() => navigate('/feed?panel=create')} className="rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white">Criar uma bolha</button>}
           </div>
         ) : (
           <>
@@ -401,6 +443,11 @@ export default function Feed() {
           </>
         )}
       </div>
+      {createOpen && signed && (
+        <div className="lean-action-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) navigate('/feed', { replace: true }); }}>
+          <CreateBubblePage embedded onClose={() => navigate('/feed', { replace: true })} />
+        </div>
+      )}
     </BubbleHUD>
   );
 }

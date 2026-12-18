@@ -197,27 +197,32 @@ exports.register = async (req, res, next) => {
 // ============================================================
 exports.login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { email: identifier, password } = req.body;
 
-    if (!email || !password) {
-      return res.status(400).json({ message: 'E-mail e senha são obrigatórios.' });
+    if (!identifier || !password) {
+      return res.status(400).json({ message: 'E-mail/@usuário e senha são obrigatórios.' });
     }
 
-    const user = await User.findOne({ email: normalizeEmail(email) });
+    const normalizedIdentifier = identifier.includes('@')
+      ? normalizeEmail(identifier)
+      : identifier.trim().replace(/^@/, '').toLowerCase();
+    const user = await User.findOne(identifier.includes('@')
+      ? { email: normalizedIdentifier }
+      : { username: normalizedIdentifier });
     
     if (!user) {
-      return res.status(401).json({ message: 'E-mail ou senha incorretos.' });
+      return res.status(401).json({ message: 'E-mail/@usuário ou senha incorretos.' });
     }
 
     if (user.authProvider === 'google') {
       return res.status(401).json({ 
-        message: '⚠️ Esta conta foi cadastrada via Google. Use o botão "Entrar com Google".' 
+        message: '⚠️ Esta conta foi cadastrada via Google. Use o botão "Continuar com Google".'
       });
     }
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
-      return res.status(401).json({ message: 'E-mail ou senha incorretos.' });
+      return res.status(401).json({ message: 'E-mail/@usuário ou senha incorretos.' });
     }
 
     const accessToken = generateToken(user._id);

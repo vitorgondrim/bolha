@@ -1,20 +1,16 @@
+import { HUD_DESTINATIONS } from '../config/experienceMode.js';
+
 export const HUD_CREATE_PATH = '/create';
 export const HUD_PROFILE_PATH = '/profile';
 
-const DESTINATIONS = [
-  { path: '/feed', icon: 'map', label: 'Mapa' },
-  { path: '/messages', icon: 'messages', label: 'Mensagens' },
-  { path: '/notifications', icon: 'notifications', label: 'Notificações' },
-  { path: '/wallet', icon: 'shop', label: 'Compras' },
-];
-
 export const getHudDestinations = (isAdmin = false) => [
-  ...DESTINATIONS,
+  ...HUD_DESTINATIONS,
   ...(isAdmin ? [{ path: '/moderation', icon: 'moderation', label: 'ADM' }] : []),
 ];
 
 export const isHudDestinationActive = (pathname, path) => (
   Boolean(path) && (pathname === path
+  || (path === '/feed' && pathname === '/')
   || (path === '/trending' && pathname === '/leaked')
   || (path === '/wallet' && ['/verification', '/admin/verifications'].includes(pathname)))
 );

@@ -23,6 +23,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
 
+function CreatePageFrame({ embedded, onClose, children }) {
+  if (!embedded) return <BubbleHUD>{children}</BubbleHUD>;
+  return (
+    <section className="lean-action-panel" role="dialog" aria-modal="true" aria-labelledby="lean-create-heading">
+      <header className="lean-action-panel__header">
+        <h2 id="lean-create-heading">Criar conversa</h2>
+        <button type="button" onClick={onClose} aria-label="Fechar criação da conversa">Fechar</button>
+      </header>
+      {children}
+    </section>
+  );
+}
+
 // ============================================================
 // CONSTANTES
 // ============================================================
@@ -53,7 +66,7 @@ const TIPS = [
 // ============================================================
 // COMPONENTE PRINCIPAL
 // ============================================================
-export default function CreateBubblePage() {
+export default function CreateBubblePage({ embedded = false, onClose }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -162,7 +175,7 @@ export default function CreateBubblePage() {
   // RENDER
   // ============================================================
   return (
-    <BubbleHUD>
+    <CreatePageFrame embedded={embedded} onClose={onClose}>
       <div className="max-w-2xl mx-auto pb-32">
         {/* ============================================================
             CABEÇALHO
@@ -441,6 +454,6 @@ export default function CreateBubblePage() {
           </div>
         </form>
       </div>
-    </BubbleHUD>
+    </CreatePageFrame>
   );
 }

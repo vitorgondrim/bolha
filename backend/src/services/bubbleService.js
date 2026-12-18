@@ -159,6 +159,7 @@ const injectOxygen = async ({
   addToSoprosArray = false,
 } = {}) => {
   let amount = customAmount || OXYGEN.INJECTION[source.toUpperCase()] || 0;
+  let soproTimeMultiplier = 1;
   if (amount <= 0) {
     logger.warn(`Tentativa de injecao de oxigenio com valor invalido: source=${source}, amount=${amount}`);
     return null;
@@ -216,6 +217,7 @@ const injectOxygen = async ({
 
       // Aplica multiplicador VIP se solicitado
       if (applyVipMultiplier && wallet.oxygenMultiplier) {
+        if (source === 'sopro') soproTimeMultiplier = wallet.oxygenMultiplier;
         amount = Number((amount * wallet.oxygenMultiplier).toFixed(4));
         logger.debug(`Multiplicador VIP aplicado: ${wallet.oxygenMultiplier}x -> amount=${amount}`);
       }
@@ -240,10 +242,14 @@ const injectOxygen = async ({
         },
       ],
     };
+    // O tempo de sopro usa a taxa da própria bolha.
+    const injectionAmountExpression = source === 'sopro'
+      ? { $multiply: [decayRateExpression, OXYGEN.SOPRO_LIFETIME_MINUTES / 60, soproTimeMultiplier] }
+      : amount;
     const oxygenAfterInjectionExpression = {
       $min: [
         maxOxygenExpression,
-        { $add: [remainingOxygenFromExpiryExpression, amount] },
+        { $add: [remainingOxygenFromExpiryExpression, injectionAmountExpression] },
       ],
     };
     const injection = {
@@ -281,7 +287,9 @@ const injectOxygen = async ({
           oxygenLevel: oxygenAfterInjectionExpression,
           lastOxygenDecayCheck: now,
           oxygenDecayRate: decayRateExpression,
-          expiresAt: {
+          expiresAt: source === 'sopro'
+            ? { $min: [{ $add: [now, MAX_REMAINING_LIFETIME_MS] }, { $add: ['$expiresAt', Math.round(OXYGEN.SOPRO_LIFETIME_MINUTES * 60000 * soproTimeMultiplier)] }] }
+            : {
             $cond: [
               { $gt: [oxygenAfterInjectionExpression, 0] },
               {
@@ -303,7 +311,9 @@ const injectOxygen = async ({
           oxygenInjections: {
             $concatArrays: [
               { $ifNull: ['$oxygenInjections', []] },
-              { $literal: [injection] },
+              source === 'sopro'
+                ? [{ $mergeObjects: [{ $literal: injection }, { amount: injectionAmountExpression }] }]
+                : { $literal: [injection] },
             ],
           },
           ...(addToSoprosArray && {

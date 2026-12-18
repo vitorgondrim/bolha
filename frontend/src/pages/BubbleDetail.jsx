@@ -38,7 +38,7 @@
 //        [🫧 Criar ramificacao]
 // ============================================================
 
-import { useCallback, useContext, useEffect, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Clock3, Heart, MessageCircle, Share2, Trash2, Wind } from "lucide-react";
 import useAuth from "../hooks/useAuth";
@@ -57,7 +57,11 @@ const REPORT_REASONS = [
   { value: "other", label: "Outro motivo" },
 ];
 
-export default function BubbleDetail() {
+function DetailFrame({ embedded, children }) {
+  return embedded ? <Fragment>{children}</Fragment> : <BubbleHUD>{children}</BubbleHUD>;
+}
+
+export default function BubbleDetail({ embedded = false }) {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -100,8 +104,12 @@ export default function BubbleDetail() {
         if (!cancel) {
           setBolha(res.data.bubble);
         }
-      } catch {
+      } catch (error) {
         if (!cancel) {
+          if (error.response?.status === 404 || error.response?.status === 410) {
+            navigate('/feed?notice=bubble-expired', { replace: true });
+            return;
+          }
           setErro("Bolha nao encontrada");
           setMsg({ texto: "Essa bolha estourou ou nao existe", tipo: "erro" });
         }
@@ -111,7 +119,7 @@ export default function BubbleDetail() {
     }
     carregar();
     return () => { cancel = true; };
-  }, [id]);
+  }, [id, navigate]);
 
   // ============================================================
   // SOCKET: EVENTOS EM TEMPO REAL (substitui polling)
@@ -225,7 +233,7 @@ export default function BubbleDetail() {
   // ============================================================
   if (carregando) {
     return (
-      <BubbleHUD>
+      <DetailFrame embedded={embedded}>
         <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
           {/* Animacao de entrada na bolha */}
           <div className="relative w-24 h-24">
@@ -236,13 +244,13 @@ export default function BubbleDetail() {
           </div>
           <p className="text-xs text-slate-500 animate-pulse">Entrando na camara...</p>
         </div>
-      </BubbleHUD>
+      </DetailFrame>
     );
   }
 
   if (erro || !bolha) {
     return (
-      <BubbleHUD>
+      <DetailFrame embedded={embedded}>
         <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
           <span className="text-6xl animate-float">🌪️</span>
           <p className="text-sm text-slate-500">{erro || "Bolha estourou"}</p>
@@ -253,7 +261,7 @@ export default function BubbleDetail() {
             ← Voltar para o mapa
           </button>
         </div>
-      </BubbleHUD>
+      </DetailFrame>
     );
   }
 
@@ -343,7 +351,7 @@ export default function BubbleDetail() {
   };
 
   return (
-    <BubbleHUD>
+    <DetailFrame embedded={embedded}>
       {/* Efeito de fundo - como se estivesse dentro da bolha */}
       <div className="bubble-detail relative space-y-5">
 
@@ -363,7 +371,9 @@ export default function BubbleDetail() {
         {/* ===== CABECALHO FLUTUANTE ===== */}
         <div className="bubble-detail__header flex items-center justify-between px-1">
           <button
-            onClick={() => location.state?.fromBubble
+            onClick={() => embedded
+              ? navigate(-1)
+              : location.state?.fromBubble
               ? navigate(`/bubble/${location.state.fromBubble}`)
               : location.state?.fromExplore
                 ? navigate(location.state.fromExplore.path, { state: { restoreExploreScrollY: location.state.fromExplore.scrollY } })
@@ -372,7 +382,7 @@ export default function BubbleDetail() {
             className="bubble-detail__back inline-flex min-h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.035] px-4 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
           >
             <ArrowLeft size={16} aria-hidden="true" />
-            {location.state?.fromBubble ? "Voltar à conversa anterior" : location.state?.fromExplore ? "Voltar para Explorar" : "Voltar ao mapa"}
+            {embedded ? "Voltar ao mapa" : location.state?.fromBubble ? "Voltar à conversa anterior" : location.state?.fromExplore ? "Voltar para Explorar" : "Voltar ao mapa"}
           </button>
 
           <div className="bubble-detail__header-actions flex items-center gap-2">
@@ -668,6 +678,6 @@ export default function BubbleDetail() {
           </form>
         </div>
       )}
-    </BubbleHUD>
+    </DetailFrame>
   );
 }

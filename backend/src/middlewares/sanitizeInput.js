@@ -5,6 +5,7 @@
 // ============================================================
 
 const { body, validationResult } = require('express-validator');
+const validator = require('validator');
 const normalizeEmail = require('../utils/normalizeEmail');
 
 /**
@@ -114,9 +115,20 @@ const validateRegister = [
 const validateLogin = [
   body('email')
     .trim()
-    .notEmpty().withMessage('Email é obrigatório')
-    .isEmail().withMessage('Email inválido')
-    .customSanitizer(normalizeEmail),
+    .notEmpty().withMessage('E-mail ou @usuário é obrigatório')
+    .customSanitizer((value) => {
+      const identifier = value.toLowerCase();
+      if (identifier.startsWith('@')) return identifier.slice(1);
+      return identifier.includes('@') ? normalizeEmail(value) : identifier.replace(/^@/, '');
+    })
+    .custom((value) => {
+      if (value.includes('@')) {
+        if (!validator.isEmail(value)) throw new Error('E-mail inválido');
+        return true;
+      }
+      if (!/^[a-z0-9_]{3,20}$/.test(value)) throw new Error('@usuário inválido');
+      return true;
+    }),
   
   body('password')
     .notEmpty().withMessage('Senha é obrigatória'),

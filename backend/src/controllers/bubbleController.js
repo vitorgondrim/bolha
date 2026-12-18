@@ -631,6 +631,66 @@ exports.deleteBubble = async (req, res, next) => {
 // ============================================================
 // 3. FEED GERAL
 // ============================================================
+// A resposta anônima é uma lista explícita de campos para o mapa.
+const publicMapSummary = (bubble) => ({
+  _id: bubble._id,
+  title: bubble.title,
+  subject: bubble.subject,
+  createdAt: bubble.createdAt,
+  expiresAt: bubble.expiresAt,
+  parentBubble: bubble.parentBubble || null,
+  topicGroupId: bubble.topicGroupId || null,
+  commentsCount: Math.max(0, (bubble.commentsCount || 0) - (bubble.hiddenCommentsCount || 0)),
+});
+
+exports.getPublicMapBubbles = async (req, res, next) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    if (req.query.q !== undefined && (typeof req.query.q !== 'string' || req.query.q.length > 80)) {
+      return res.status(400).json({ message: 'Busca inválida.' });
+    }
+    if (req.query.subject !== undefined && (typeof req.query.subject !== 'string' || req.query.subject.length > 80)) {
+      return res.status(400).json({ message: 'Tema inválido.' });
+    }
+    const search = (req.query.q || '').trim();
+    const subject = (req.query.subject || '').trim();
+    const now = new Date();
+    const query = buildPublicBubbleQuery({
+      expiresAt: { $gt: now },
+      ...(subject ? { subject: new RegExp(`^${escapeRegex(subject)}$`, 'i') } : {}),
+      ...(search
+        ? { $or: [{ title: new RegExp(escapeRegex(search), 'i') }, { subject: new RegExp(escapeRegex(search), 'i') }] }
+        : { parentBubble: null }),
+    });
+    const fields = '_id title subject createdAt expiresAt parentBubble topicGroupId commentsCount hiddenCommentsCount';
+    const [roots, total] = await Promise.all([
+      Bubble.find(query).select(fields).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      Bubble.countDocuments(query),
+    ]);
+    const children = !search && roots.length
+      ? await Bubble.find(buildPublicBubbleQuery({
+          parentBubble: { $in: roots.map((bubble) => bubble._id) },
+          expiresAt: { $gt: now },
+        })).select(fields).sort({ createdAt: -1 }).lean()
+      : [];
+    const byParent = new Map();
+    for (const child of children) {
+      const key = String(child.parentBubble);
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key).push(publicMapSummary(child));
+    }
+    const bubbles = roots.map((bubble) => ({
+      ...publicMapSummary(bubble),
+      ...(!search ? { children: byParent.get(String(bubble._id)) || [] } : {}),
+    }));
+    const totalPages = Math.ceil(total / limit);
+    return res.json({ page, totalPages, total, count: bubbles.length, bubbles, pagination: { page, limit, hasMore: page < totalPages } });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.getAllBubbles = async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -903,6 +963,7 @@ exports.getBubbleById = async (req, res, next) => {
     const includeHidden = req.user?.role === 'admin';
     if (
       !bubble ||
+      bubble.diedAt ||
       bubble.expiresAt <= new Date() ||
       (bubble.isHiddenByModeration && !viewerIsAuthor && !includeHidden)
     ) {
@@ -1222,7 +1283,7 @@ exports.useSopro = async (req, res, next) => {
       applyVipMultiplier && usedPurchasedSopro ? walletOxygenMultiplier : 1
     );
     const oxygenAmount = Number(
-      ((soproMinutes / 60) * OXYGEN.DECAY_RATE_DEFAULT).toFixed(4)
+      ((soproMinutes / 60) * (updatedBubble.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT)).toFixed(4)
     );
 
     // ============================================================

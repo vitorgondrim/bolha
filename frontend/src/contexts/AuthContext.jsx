@@ -67,7 +67,7 @@ export function AuthProvider({ children }) {
   const fetchProfile = useCallback(async () => {
     try {
       // O interceptor renova o token se ainda houver uma sessao valida.
-      const { data } = await api.get('/users/me');
+      const { data } = await api.get('/users/me', { skipAuthRedirect: !localStorage.getItem('@Bolha:user') });
       const updatedUser = formatUser(data.user);
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       setUser(updatedUser);
@@ -138,7 +138,8 @@ export function AuthProvider({ children }) {
   // ============================================================
   const register = useCallback(async (username, email, password) => {
     try {
-      const { data } = await api.post('/auth/register', { username, email, password });
+      const payload = { username, email, password };
+      const { data } = await api.post('/auth/register', payload);
       const userData = formatUser(data.user);
       localStorage.setItem('@Bolha:user', JSON.stringify(userData));
       setUser(userData);
@@ -166,7 +167,9 @@ export function AuthProvider({ children }) {
     } catch (err) {
       return { 
         success: false, 
-        message: err.response?.data?.message || 'Login falhou' 
+        message: err.response?.data?.message || 'Login falhou',
+        credentialRejected: err.response?.status === 401,
+        connectionError: !err.response,
       };
     }
   }, [refreshUnreadCount]);
@@ -208,6 +211,16 @@ export function AuthProvider({ children }) {
       // Uma sessão ausente/inválida já limpa o estado no fetchProfile.
     });
   }, [fetchProfile]);
+
+  useEffect(() => {
+    const expireSession = () => {
+      setUser(null);
+      setUnreadCount(0);
+      localStorage.removeItem('@Bolha:user');
+    };
+    window.addEventListener('bolha:session-expired', expireSession);
+    return () => window.removeEventListener('bolha:session-expired', expireSession);
+  }, []);
 
   // Buscar contagem inicial de notificações quando usuário logar
   useEffect(() => {

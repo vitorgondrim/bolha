@@ -1,3 +1,9 @@
+// Credenciais fictícias para o fluxo OAuth simulado nos testes.
+process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+process.env.GOOGLE_CALLBACK_URL = 'http://localhost:5000/api/auth/google/callback';
+process.env.FRONTEND_URL = 'http://localhost:5173';
+
 // ============================================================
 // BOLHA - TESTES DE SEGURANÇA: OAuth Google com parâmetro state
 // Valida a correção da falha: "OAuth do Google não usa state".

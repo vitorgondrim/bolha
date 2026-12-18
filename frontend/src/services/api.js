@@ -164,8 +164,7 @@ api.interceptors.response.use(
 
         // Limpa o estado local e redireciona
         localStorage.removeItem('@Bolha:user');
-        const isAuthPage = ['/login', '/register'].includes(window.location.pathname);
-        if (!isAuthPage) window.location.replace('/login');
+        window.dispatchEvent(new Event('bolha:session-expired'));
 
         return Promise.reject(refreshError);
       } finally {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutFeedBubbles, selectFeedBubbles } from './feedLayout.js';
+import { getMobileMapCamera, layoutFeedBubbles, selectFeedBubbles } from './feedLayout.js';
 
 const makeBubble = (id, extra = {}) => ({
   _id: id,
@@ -56,4 +56,20 @@ test('places a reply near its visible parent and stays deterministic', () => {
   const second = layoutFeedBubbles(bubbles, { width: 1024, height: 768 });
   assert.deepEqual(first.map(({ x, y }) => [x, y]), second.map(({ x, y }) => [x, y]));
   assert.equal(first.find((node) => node.id === 'reply').parentId, 'mother');
+});
+
+test('frames the mobile map without changing bubble positions or sizes', () => {
+  const nodes = [
+    { x: 272, y: 544, radius: 60 },
+    { x: 280, y: 715, radius: 35 },
+  ];
+  const original = structuredClone(nodes);
+  const world = { width: 544, height: 1088 };
+  const viewport = { width: 320, height: 640 };
+  const camera = getMobileMapCamera(nodes, world, viewport);
+  assert.deepEqual(nodes, original);
+  assert.deepEqual(getMobileMapCamera(nodes, world, viewport), camera);
+  assert.ok(Math.abs(camera.x) <= (world.width - viewport.width) / 2);
+  assert.ok(Math.abs(camera.y) <= (world.height - viewport.height) / 2);
+  assert.notDeepEqual(camera, { x: 0, y: 0 });
 });

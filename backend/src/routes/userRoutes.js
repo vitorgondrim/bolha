@@ -6,13 +6,13 @@
 const express = require('express');
 const router = express.Router();
 const userController = require('../controllers/userController');
-const { protect, optionalAuth } = require('../middlewares/authMiddleware');
+const { protect } = require('../middlewares/authMiddleware');
 const { validateObjectIdParam } = require('../middlewares/validateObjectIdParam');
 
 // 1. ROTAS ESTÁTICAS E ESPECÍFICAS
 router.get('/me', protect, userController.getOwnProfile);
 router.patch('/update', protect, userController.updateProfile);
-router.get('/search', optionalAuth, userController.searchPublicUsers);
+router.get('/search', protect, userController.searchPublicUsers);
 
 // 2. RELACIONAMENTOS
 router.post('/follow/:id', protect, userController.toggleFollow);
@@ -20,7 +20,7 @@ router.post('/block/:id', protect, validateObjectIdParam('id', 'Usuário'), user
 router.delete('/block/:id', protect, validateObjectIdParam('id', 'Usuário'), userController.unblockUser);
 
 // 3. ROTAS DINÂMICAS / PÚBLICAS
-router.get('/profile-by-id/:id', optionalAuth, userController.getPublicProfileById);
-router.get('/:username', optionalAuth, userController.getPublicProfile);
+router.get('/profile-by-id/:id', protect, userController.getPublicProfileById);
+router.get('/:username', protect, userController.getPublicProfile);
 
 module.exports = router;

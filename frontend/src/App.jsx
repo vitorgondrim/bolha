@@ -7,9 +7,11 @@
 // ============================================================
 
 import { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate, Outlet, useSearchParams } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import useAuth from './hooks/useAuth';
 import BrandMark from './components/BrandMark';
+import { IS_LEAN_MODE } from './config/experienceMode';
+import { accessLocation, safeDestination, readGoogleDestination } from './utils/accessDestination';
 
 // Páginas públicas — lazy loaded
 const Home = lazy(() => import('./pages/Home'));
@@ -29,6 +31,30 @@ const VerificationAdmin = lazy(() => import('./pages/VerificationAdmin'));
 const Verification = lazy(() => import('./pages/Verification'));
 const Wallet = lazy(() => import('./pages/Wallet'));
 const DirectMessages = lazy(() => import('./pages/DirectMessages'));
+
+function HomeEntry() {
+  const { signed, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <PageLoader />;
+  if (signed && (location.state?.authTransition || sessionStorage.getItem('bolha-auth-pending') === '1')) return <Home />;
+  return signed ? <Navigate to={safeDestination(new URLSearchParams(location.search).get('returnTo')) || '/feed'} replace /> : <Home />;
+}
+
+function RootEntry() {
+  const location = useLocation();
+  const mode = new URLSearchParams(location.search).get('mode');
+  return mode === 'login' || mode === 'register' ? <HomeEntry /> : <Feed />;
+}
+
+function CompactCreateRedirect() {
+  const { signed, loading } = useAuth();
+  if (loading) return <PageLoader />;
+  return <Navigate to={signed ? '/feed?panel=create' : '/'} replace />;
+}
+
+function LeanOverlay({ children }) {
+  return <div className="lean-action-overlay" role="presentation">{children}</div>;
+}
 
 // ============================================================
 // COMPONENTE: LOADING FALLBACK
@@ -54,12 +80,13 @@ function PageLoader() {
 // ============================================================
 function PrivateRoute() {
   const { signed, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <PageLoader />;
   }
 
-  return signed ? <Outlet /> : <Navigate to="/" replace />;
+  return signed ? <Outlet /> : <Navigate to={accessLocation(location)} replace />;
 }
 
 function AdminRoute() {
@@ -79,9 +106,21 @@ function FallbackRoute() {
 
 function LegacyLoginRedirect() {
   const [searchParams] = useSearchParams();
-  const destination = searchParams.get('register') === '1' ? '/register' : '/';
+  const params = new URLSearchParams({ mode: searchParams.get('register') === '1' ? 'register' : 'login' });
+  const error = searchParams.get('error');
+  const returnTo = safeDestination(searchParams.get('returnTo')) || (error ? readGoogleDestination() : null);
+  if (returnTo) params.set('returnTo', returnTo);
+  const destination = '/access?' + params.toString();
 
   return <Navigate to={destination} replace />;
+}
+
+function LegacyRegisterRedirect() {
+  const [searchParams] = useSearchParams();
+  const params = new URLSearchParams({ mode: 'register' });
+  const returnTo = safeDestination(searchParams.get('returnTo'));
+  if (returnTo) params.set('returnTo', returnTo);
+  return <Navigate to={'/?' + params.toString()} replace />;
 }
 
 function LegacyTrendingRedirect() {
@@ -96,22 +135,25 @@ function LegacyTrendingRedirect() {
 // COMPONENTE PRINCIPAL: ROTAS
 // ============================================================
 export default function App() {
+  const location = useLocation();
+  const backgroundLocation = IS_LEAN_MODE ? location.state?.backgroundLocation : null;
   return (
     <Suspense fallback={<PageLoader />}>
-      <Routes>
+      <Routes location={backgroundLocation || location}>
         {/* ROTAS PÚBLICAS */}
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<RootEntry />} />
+        <Route path="/access" element={<HomeEntry />} />
         <Route path="/login" element={<LegacyLoginRedirect />} />
-        <Route path="/register" element={<Register />} />
+        <Route path="/register" element={IS_LEAN_MODE ? <LegacyRegisterRedirect /> : <Register />} />
         <Route path="/auth/google/success" element={<GoogleAuthCallback />} />
 
         {/* ROTAS PRIVADAS */}
+        <Route path="/feed" element={<Feed />} />
         <Route element={<PrivateRoute />}>
-          <Route path="/feed" element={<Feed />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/profile/:username" element={<Profile />} />
           <Route path="/bubble/:id" element={<BubbleDetail />} />
-          <Route path="/create" element={<CreateBubblePage />} />
+          <Route path="/create" element={IS_LEAN_MODE ? <CompactCreateRedirect /> : <CreateBubblePage />} />
           <Route path="/explore" element={<Explore />} />
           <Route path="/leaked" element={<LegacyTrendingRedirect />} />
           <Route path="/trending" element={<LegacyTrendingRedirect />} />
@@ -127,6 +169,14 @@ export default function App() {
         </Route>
         <Route path="*" element={<FallbackRoute />} />
       </Routes>
+      {backgroundLocation && (
+        <Routes>
+          <Route element={<PrivateRoute />}>
+            <Route path="/bubble/:id" element={<LeanOverlay><BubbleDetail embedded /></LeanOverlay>} />
+            <Route path="/create" element={<LeanOverlay><CreateBubblePage embedded onClose={() => window.history.back()} /></LeanOverlay>} />
+          </Route>
+        </Routes>
+      )}
     </Suspense>
   );
 }

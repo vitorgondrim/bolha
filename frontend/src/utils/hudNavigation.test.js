@@ -19,7 +19,7 @@ test('navigation menu keeps the requested order and maps DMs to their page', () 
   assert.equal(HUD_PROFILE_PATH, '/profile');
 });
 
-test('moderation is only offered to administrators and follows the four common destinations', () => {
+test('ADM is only offered to administrators and follows the common destinations', () => {
   assert.equal(getHudDestinations(false).some(({ path }) => path === '/moderation'), false);
   assert.equal(getHudDestinations(true).at(-1).path, '/moderation');
   assert.equal(getHudDestinations(true).at(-1).label, 'ADM');
@@ -28,6 +28,7 @@ test('moderation is only offered to administrators and follows the four common d
 
 test('current route stays highlighted for legacy and wallet subroutes', () => {
   assert.equal(isHudDestinationActive('/feed', '/feed'), true);
+  assert.equal(isHudDestinationActive('/', '/feed'), true);
   assert.equal(isHudDestinationActive('/explore', '/explore'), true);
   assert.equal(isHudDestinationActive('/verification', '/wallet'), true);
   assert.equal(isHudDestinationActive('/profile', '/feed'), false);

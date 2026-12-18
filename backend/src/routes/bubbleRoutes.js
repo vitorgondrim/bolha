@@ -24,10 +24,12 @@ const { uploadBubbleMedia } = require('../middlewares/uploadMiddleware');
 // ============================================================
 
 // Feed Geral Vivo: Retorna as bolhas ativas mundiais. OpcionalAuth renderiza se o user curtiu ou não.
-router.get('/', optionalAuth, bubbleController.getAllBubbles);
+router.get('/', optionalAuth, (req, res, next) => (
+  req.user ? bubbleController.getAllBubbles(req, res, next) : bubbleController.getPublicMapBubbles(req, res, next)
+));
 
 // Feed de Vazadas: Bolhas de alta relevância que furaram a bolha temporal.
-router.get('/leaked', optionalAuth, bubbleController.getLeakedBubbles);
+router.get('/leaked', protect, bubbleController.getLeakedBubbles);
 
 // ============================================================
 // 2. ROTAS PROTEGIDAS (Exigem Autenticação Obrigatória)
@@ -51,10 +53,10 @@ router.get('/following', protect, bubbleController.getFollowingFeed);
 // ============================================================
 
 // Histórico Público de um Usuário: Permite ver as bolhas ativas de terceiros
-router.get('/user/:userId', validateObjectIdParam('userId', 'Usuário'), optionalAuth, bubbleController.getUserBubbles);
+router.get('/user/:userId', validateObjectIdParam('userId', 'Usuário'), protect, bubbleController.getUserBubbles);
 
 // Comentários em páginas: evita carregar todo o histórico junto com cada bolha.
-router.get('/:id/comments', validateObjectIdParam('id', 'Bolha'), optionalAuth, bubbleController.getBubbleComments);
+router.get('/:id/comments', validateObjectIdParam('id', 'Bolha'), protect, bubbleController.getBubbleComments);
 router.post(
   '/:id/reports',
   protect,
@@ -64,7 +66,7 @@ router.post(
 );
 
 // Detalhe de uma Bolha específica: Traz a bolha e a página mais recente de comentários.
-router.get('/:id', validateObjectIdParam('id', 'Bolha'), optionalAuth, bubbleController.getBubbleById);
+router.get('/:id', validateObjectIdParam('id', 'Bolha'), protect, bubbleController.getBubbleById);
 
 // Exclusão de uma Bolha: Verifica se ela existe/está viva e deixa o controller validar o dono
 router.delete('/:id', protect, bubbleExistsAndAlive, bubbleController.deleteBubble);

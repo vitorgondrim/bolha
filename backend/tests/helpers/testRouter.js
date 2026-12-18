@@ -24,8 +24,8 @@ function createTestBubbleRouter() {
   const router = express.Router();
 
   // Public / hybrid routes
-  router.get('/', optionalAuth, bubbleController.getAllBubbles);
-  router.get('/leaked', optionalAuth, bubbleController.getLeakedBubbles);
+  router.get('/', optionalAuth, (req, res, next) => req.user ? bubbleController.getAllBubbles(req, res, next) : bubbleController.getPublicMapBubbles(req, res, next));
+  router.get('/leaked', protect, bubbleController.getLeakedBubbles);
 
   // Protected routes (stubbed rate limit; upload middleware is exercised)
   router.post('/', protect, noOp, uploadBubbleMedia, validateBubble, bubbleController.createBubble);
@@ -34,8 +34,8 @@ function createTestBubbleRouter() {
   router.get('/following', protect, bubbleController.getFollowingFeed);
 
   // Parameterized routes
-  router.get('/user/:userId', optionalAuth, bubbleController.getUserBubbles);
-  router.get('/:id/comments', optionalAuth, bubbleController.getBubbleComments);
+  router.get('/user/:userId', validateObjectIdParam('userId', 'Usuário'), protect, bubbleController.getUserBubbles);
+  router.get('/:id/comments', validateObjectIdParam('id', 'Bolha'), protect, bubbleController.getBubbleComments);
   router.post(
     '/:id/reports',
     protect,
@@ -43,7 +43,7 @@ function createTestBubbleRouter() {
     validateObjectIdParam('id', 'Bolha'),
     moderationController.createContentReport
   );
-  router.get('/:id', optionalAuth, bubbleController.getBubbleById);
+  router.get('/:id', validateObjectIdParam('id', 'Bolha'), protect, bubbleController.getBubbleById);
   router.delete('/:id', protect, bubbleExistsAndAlive, bubbleController.deleteBubble);
 
   // Interactions (stubbed rate-limit)

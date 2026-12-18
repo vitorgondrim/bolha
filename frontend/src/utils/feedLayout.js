@@ -291,3 +291,52 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
 };
 
 export { DEFAULT_VISIBLE_LIMIT };
+
+// Move somente a câmera. As coordenadas e os tamanhos das bolhas permanecem iguais.
+export const getMobileMapCamera = (nodes, world, viewport) => {
+  if (!nodes.length) return { x: 0, y: 0 };
+  const { width, height } = viewport;
+  const originX = (world.width - width) / 2;
+  const originY = (world.height - height) / 2;
+  const top = height <= 500 ? 64 : 96;
+  const bottom = height - (height <= 500 ? 108 : 144);
+  if (bottom <= top) return { x: 0, y: 0 };
+  const maxX = Math.min(width * 0.18, Math.max(0, originX));
+  const maxY = Math.min(height * 0.2, Math.max(0, originY));
+  const controls = [
+    { left: 0, right: width, top: 0, bottom: top },
+    { left: 0, right: width, top: height - 64, bottom: height },
+    { left: Math.max(0, width - 232), right: width, top: height - 120, bottom: height - 62 },
+    { left: width / 2 - 95, right: width / 2 + 95, top: height - 170, bottom: height - 130 },
+  ];
+  const overlaps = (x, y, radius, rect) => {
+    const nearestX = Math.max(rect.left, Math.min(x, rect.right));
+    const nearestY = Math.max(rect.top, Math.min(y, rect.bottom));
+    return Math.hypot(x - nearestX, y - nearestY) < radius;
+  };
+  const score = (panX, panY) => {
+    let total = 0;
+    nodes.forEach((node, index) => {
+      const x = node.x - originX + panX;
+      const y = node.y - originY + panY;
+      const r = node.radius;
+      const fits = x - r >= 8 && x + r <= width - 8 && y - r >= top && y + r <= bottom;
+      const intersects = x + r > 0 && x - r < width && y + r > top && y - r < bottom;
+      total += fits ? (index === 0 ? 12 : 4) : intersects ? -1 : 0;
+      if (controls.some((rect) => overlaps(x, y, r, rect))) total -= 18;
+    });
+    return total - Math.hypot(panX, panY) / Math.max(width, height);
+  };
+  let best = { x: 0, y: 0 };
+  let bestScore = score(0, 0);
+  for (let x = -Math.floor(maxX / 8) * 8; x <= maxX; x += 8) {
+    for (let y = -Math.floor(maxY / 8) * 8; y <= maxY; y += 8) {
+      const current = score(x, y);
+      if (current > bestScore) {
+        best = { x, y };
+        bestScore = current;
+      }
+    }
+  }
+  return best;
+};

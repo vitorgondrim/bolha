@@ -53,8 +53,8 @@ async function startMemoryServer() {
     return;
   }
 
-  mongoServer = await MongoMemoryServer.create();
-  const uri = mongoServer.getUri();
+  mongoServer = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
+  const uri = mongoServer.getUri('bolha_test');
   await mongoose.connect(uri);
 }
 

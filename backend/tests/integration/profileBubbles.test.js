@@ -36,10 +36,10 @@ describe('Profile bubble history', () => {
   });
 
   it('returns total expired counts for own and public profiles without returning expired content', async () => {
-    const { user: owner, token: ownerToken } = await createTestUser({ username: 'profile_history_owner' });
-    const { user: oneExpiredUser } = await createTestUser({ username: 'profile_history_one' });
-    const { user: zeroExpiredUser } = await createTestUser({ username: 'profile_history_zero' });
-    const { token: visitorToken } = await createTestUser({ username: 'profile_history_visitor' });
+    const { user: owner, token: ownerToken } = await createTestUser({ username: 'hist_owner' });
+    const { user: oneExpiredUser } = await createTestUser({ username: 'hist_one' });
+    const { user: zeroExpiredUser } = await createTestUser({ username: 'hist_zero' });
+    const { token: visitorToken } = await createTestUser({ username: 'hist_visitor' });
 
     await Promise.all([
       createBubble(owner._id, { title: 'Expired public one' }),
@@ -60,8 +60,9 @@ describe('Profile bubble history', () => {
     const publicOwnProfile = await request(app)
       .get(`/api/bubbles/user/${owner._id}`)
       .set('Authorization', `Bearer ${visitorToken}`);
-    const oneExpiredProfile = await request(app).get(`/api/bubbles/user/${oneExpiredUser._id}`);
-    const zeroExpiredProfile = await request(app).get(`/api/bubbles/user/${zeroExpiredUser._id}`);
+    await request(app).get(`/api/bubbles/user/${oneExpiredUser._id}`).expect(401);
+    const oneExpiredProfile = await request(app).get(`/api/bubbles/user/${oneExpiredUser._id}`).set('Authorization', `Bearer ${visitorToken}`);
+    const zeroExpiredProfile = await request(app).get(`/api/bubbles/user/${zeroExpiredUser._id}`).set('Authorization', `Bearer ${visitorToken}`);
 
     expect(ownProfile.status).toBe(200);
     expect(ownProfile.body.expiredCount).toBe(3);

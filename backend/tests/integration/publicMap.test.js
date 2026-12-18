@@ -1,0 +1,81 @@
+// Uses an isolated in-memory database only.
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'public-map-test-access-secret';
+process.env.JWT_REFRESH_SECRET = 'public-map-test-refresh-secret';
+
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const mongoose = require('mongoose');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const request = require('supertest');
+const jwt = require('jsonwebtoken');
+const User = require('../../src/models/User');
+const Bubble = require('../../src/models/Bubble');
+const bubbleRoutes = require('../../src/routes/bubbleRoutes');
+const userRoutes = require('../../src/routes/userRoutes');
+
+let mongo;
+let app;
+let token;
+let active;
+let expired;
+let hidden;
+let ended;
+
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
+  await mongoose.connect(mongo.getUri('bolha_test'));
+  app = express();
+  app.use(express.json(), cookieParser());
+  app.use('/api/bubbles', bubbleRoutes);
+  app.use('/api/users', userRoutes);
+  const user = await User.create({ username: 'map_test', email: 'map@example.com', password: 'test-password-123' });
+  token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const base = { author: user._id, content: 'Full content must stay private', expiresAt: new Date(Date.now() + 3600000) };
+  active = await Bubble.create({ ...base, title: 'Active map title' });
+  expired = await Bubble.create({ ...base, title: 'Expired map title', expiresAt: new Date(Date.now() - 1000) });
+  hidden = await Bubble.create({ ...base, title: 'Hidden map title', isHiddenByModeration: true });
+  ended = await Bubble.create({ ...base, title: 'Ended map title', diedAt: new Date() });
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongo) await mongo.stop();
+});
+
+it('returns only active public summaries to visitors', async () => {
+  const response = await request(app).get('/api/bubbles');
+  expect(response.status).toBe(200);
+  expect(response.body.bubbles.map(item => item._id)).toContain(String(active._id));
+  expect(response.body.bubbles.map(item => item._id)).not.toContain(String(expired._id));
+  expect(response.body.bubbles.map(item => item._id)).not.toContain(String(hidden._id));
+  expect(response.body.bubbles.map(item => item._id)).not.toContain(String(ended._id));
+  const summary = response.body.bubbles.find(item => item._id === String(active._id));
+  expect(Object.keys(summary).sort()).toEqual([
+    '_id', 'title', 'subject', 'createdAt', 'expiresAt', 'parentBubble',
+    'topicGroupId', 'commentsCount', 'children',
+  ].sort());
+  const invalidToken = await request(app).get('/api/bubbles').set('Authorization', 'Bearer invalid-test-token');
+  expect(invalidToken.status).toBe(200);
+  expect(invalidToken.body.bubbles).toEqual(response.body.bubbles);
+  expect(summary).not.toHaveProperty('content');
+  expect(summary).not.toHaveProperty('author');
+  expect(summary).not.toHaveProperty('comments');
+  expect(summary).not.toHaveProperty('mediaUrl');
+  const search = await request(app).get('/api/bubbles').query({ q: 'Full content must stay private' });
+  expect(search.body.bubbles).toHaveLength(0);
+});
+
+it('protects details, comments and account routes while members can read details', async () => {
+  await request(app).get('/api/bubbles/' + active._id).expect(401);
+  await request(app).get('/api/bubbles/' + active._id + '/comments').expect(401);
+  await request(app).get('/api/users/map_test').expect(401);
+  for (const path of ['/api/bubbles/my', '/api/bubbles/following', '/api/bubbles/leaked', '/api/bubbles/user/' + active.author]) {
+    await request(app).get(path).expect(401);
+  }
+  const detail = await request(app).get('/api/bubbles/' + active._id).set('Authorization', 'Bearer ' + token);
+  expect(detail.status).toBe(200);
+  expect(detail.body.bubble.content).toBe('Full content must stay private');
+  await request(app).get('/api/bubbles/' + expired._id).set('Authorization', 'Bearer ' + token).expect(404);
+  await request(app).get('/api/bubbles/' + ended._id).set('Authorization', 'Bearer ' + token).expect(404);
+});
