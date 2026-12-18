@@ -2212,7 +2212,7 @@ body.feed-active {
   display: grid;
   width: 100%;
   max-width: 100%;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
   gap: 0.2rem;
   padding: 0.55rem;
@@ -2225,7 +2225,7 @@ body.feed-active {
   animation: app-nav-fan-open 150ms ease-out both;
 }
 
-.app-nav-fan--admin { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.app-nav-fan--admin { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
 .app-nav-fan__item {
   display: flex;

@@ -3,15 +3,14 @@ export const HUD_PROFILE_PATH = '/profile';
 
 const DESTINATIONS = [
   { path: '/feed', icon: 'map', label: 'Mapa' },
-  { path: '/explore', icon: 'explore', label: 'Explorar' },
   { path: '/messages', icon: 'messages', label: 'Mensagens' },
   { path: '/notifications', icon: 'notifications', label: 'Notificações' },
-  { path: '/wallet', icon: 'shop', label: 'Loja' },
+  { path: '/wallet', icon: 'shop', label: 'Compras' },
 ];
 
 export const getHudDestinations = (isAdmin = false) => [
   ...DESTINATIONS,
-  ...(isAdmin ? [{ path: '/moderation', icon: 'moderation', label: 'Moderação' }] : []),
+  ...(isAdmin ? [{ path: '/moderation', icon: 'moderation', label: 'ADM' }] : []),
 ];
 
 export const isHudDestinationActive = (pathname, path) => (

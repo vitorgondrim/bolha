@@ -62,6 +62,11 @@ function PrivateRoute() {
   return signed ? <Outlet /> : <Navigate to="/" replace />;
 }
 
+function AdminRoute() {
+  const { user } = useAuth();
+  return user?.role === 'admin' ? <Outlet /> : <Navigate to="/feed" replace />;
+}
+
 function FallbackRoute() {
   const { signed, loading } = useAuth();
 
@@ -113,9 +118,11 @@ export default function App() {
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/messages" element={<DirectMessages />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/moderation" element={<Moderation />} />
           <Route path="/verification" element={<Verification />} />
-          <Route path="/admin/verifications" element={<VerificationAdmin />} />
+          <Route element={<AdminRoute />}>
+            <Route path="/moderation" element={<Moderation />} />
+            <Route path="/admin/verifications" element={<VerificationAdmin />} />
+          </Route>
           <Route path="/wallet" element={<Wallet />} />
         </Route>
         <Route path="*" element={<FallbackRoute />} />

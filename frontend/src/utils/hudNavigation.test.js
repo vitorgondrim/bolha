@@ -11,18 +11,18 @@ import {
 test('navigation menu keeps the requested order and maps DMs to their page', () => {
   assert.deepEqual(getHudDestinations().map(({ path, label, disabled }) => [path, label, Boolean(disabled)]), [
     ['/feed', 'Mapa', false],
-    ['/explore', 'Explorar', false],
     ['/messages', 'Mensagens', false],
     ['/notifications', 'Notificações', false],
-    ['/wallet', 'Loja', false],
+    ['/wallet', 'Compras', false],
   ]);
   assert.equal(HUD_CREATE_PATH, '/create');
   assert.equal(HUD_PROFILE_PATH, '/profile');
 });
 
-test('moderation is only offered to administrators and follows the six common destinations', () => {
+test('moderation is only offered to administrators and follows the four common destinations', () => {
   assert.equal(getHudDestinations(false).some(({ path }) => path === '/moderation'), false);
   assert.equal(getHudDestinations(true).at(-1).path, '/moderation');
+  assert.equal(getHudDestinations(true).at(-1).label, 'ADM');
   assert.equal(getHudDestinations(true).at(-2).path, '/wallet');
 });
 
