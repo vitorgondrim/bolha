@@ -150,6 +150,8 @@ export const selectFeedBubbles = (bubbles = [], limit = DEFAULT_VISIBLE_LIMIT) =
       add(rankedChildren.get(getBubbleId(root))?.[childIndex])
     )));
   }
+  // Keep deeper replies and remaining conversations reachable via "Mostrar mais".
+  all.forEach(add);
 
   return selected;
 };
@@ -173,7 +175,8 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
   const fieldWidth = bounds.right - bounds.left;
   const fieldHeight = bounds.bottom - bounds.top;
   const areaLimit = Math.sqrt((fieldWidth * fieldHeight) / bubbles.length) * 1.22;
-  const maxDiameter = Math.max(60, Math.min(184, width * 0.25, height * 0.19, areaLimit));
+  const densityScale = options.densityScale ?? 1;
+  const maxDiameter = Math.max(60, Math.min(184, width * 0.25, height * 0.19, areaLimit)) * densityScale;
   const minDiameter = Math.min(maxDiameter, Math.max(54, maxDiameter * 0.70));
   const maxActivity = Math.max(1, ...bubbles.map(getBubbleActivity));
 
@@ -222,7 +225,7 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
     const category = classifyBubbleCategory(bubble);
     const activity = getBubbleActivity(bubble);
     const normalized = Math.sqrt(activity / maxActivity);
-    const diameter = minDiameter + (maxDiameter - minDiameter) * (0.72 + normalized * 0.28);
+    const diameter = minDiameter + (maxDiameter - minDiameter) * (0.25 + normalized * 0.75);
     const radius = diameter / 2;
     const parentId = getParentId(bubble);
     const parent = placedById.get(parentId);
@@ -287,6 +290,15 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
     }
   });
 
+  // Retry only crowded maps. Keep the same deterministic topic placement and
+  // reserve room for conversations that otherwise could not be positioned.
+  if (placed.length < bubbles.length && densityScale > 0.6) {
+    const retry = layoutFeedBubbles(bubbles, viewport, {
+      ...options,
+      densityScale: Math.max(0.6, densityScale - 0.2),
+    });
+    if (retry.length > placed.length) return retry;
+  }
   return placed;
 };
 

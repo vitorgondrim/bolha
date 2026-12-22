@@ -44,6 +44,7 @@ export default function BubbleHUD({ children }) {
   const { pathname } = useLocation();
   const { user, logout, unreadCount } = useAuth();
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
+  const [mapWallet, setMapWallet] = useState(null);
   const toast = useToast();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const footerRef = useRef(null);
@@ -57,10 +58,30 @@ export default function BubbleHUD({ children }) {
   const page = PAGE_NAMES[pathname] || (pathname.startsWith('/bubble/')
     ? ['Dentro da conversa', 'Uma ideia cresce quando alguém responde.']
     : pathname.startsWith('/profile/') ? ['Perfil', 'Conversas de quem está por aqui.'] : ['Bolha', 'Uma rede social feita para o agora.']);
-  const limiteDiarioSopros = user?.verificationTypes?.includes('purchased') ? 4 : 2;
+  const userId = user?.id || user?._id;
+  useEffect(() => {
+    if (!isFeed || !userId) return undefined;
+    let active = true;
+    const refresh = () => api.get('/wallet/status', { skipAuthRedirect: true })
+      .then(({ data }) => {
+        if (active && Number.isFinite(data.dailyLimit) && Number.isFinite(data.dailyRemaining)) {
+          setMapWallet({ userId, limit: data.dailyLimit, remaining: data.dailyRemaining });
+        }
+      }).catch(() => {});
+    refresh();
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, [isFeed, userId]);
+  const currentMapWallet = mapWallet?.userId === userId ? mapWallet : null;
+  const limiteDiarioSopros = isFeed ? currentMapWallet?.limit : (user?.verificationTypes?.includes('purchased') ? 4 : 2);
   const soprosRestantes = useMemo(
-    () => Math.max(0, limiteDiarioSopros - (user?.dailySoprosUsed ?? 0)),
-    [limiteDiarioSopros, user?.dailySoprosUsed],
+    () => isFeed ? currentMapWallet?.remaining : Math.max(0, limiteDiarioSopros - (user?.dailySoprosUsed ?? 0)),
+    [isFeed, currentMapWallet, limiteDiarioSopros, user?.dailySoprosUsed],
   );
 
   useEffect(() => setNavigationOpen(false), [pathname]);
@@ -152,9 +173,15 @@ export default function BubbleHUD({ children }) {
           )}
           <div className="app-topbar__actions">
             {user ? <>
-            <span className="app-sopro-chip"><span className="app-sopro-chip__dot" aria-hidden="true" />{soprosRestantes}/{limiteDiarioSopros} <span className={isFeed ? '' : 'hidden sm:inline'}>sopros</span></span>
-            {!IS_LEAN_MODE && <button type="button" onClick={() => navigate('/settings')} className="app-icon-button" aria-label="Configurações" title="Configurações"><Settings size={17} aria-hidden="true" /></button>}
-            <button type="button" onClick={handleLogout} className="app-icon-button app-icon-button--exit" aria-label="Sair da conta" title="Sair da conta"><LogOut size={17} aria-hidden="true" /></button>
+            {!isFeed && <span className="app-sopro-chip"><span className="app-sopro-chip__dot" aria-hidden="true" />{soprosRestantes}/{limiteDiarioSopros} <span className="hidden sm:inline">sopros</span></span>}
+            {isFeed ? (
+              <MapAccountMenu user={user} wallet={currentMapWallet} onLogout={handleLogout} />
+            ) : (
+              <>
+                {!IS_LEAN_MODE && <button type="button" onClick={() => navigate('/settings')} className="app-icon-button" aria-label="Configurações" title="Configurações"><Settings size={17} aria-hidden="true" /></button>}
+                <button type="button" onClick={handleLogout} className="app-icon-button app-icon-button--exit" aria-label="Sair da conta" title="Sair da conta"><LogOut size={17} aria-hidden="true" /></button>
+              </>
+            )}
             </> : <Link to="/access" className="app-icon-button" aria-label="Acessar a Bolha"><UserRound size={17} aria-hidden="true" /></Link>}
           </div>
         </div>
@@ -164,11 +191,11 @@ export default function BubbleHUD({ children }) {
 
       <footer ref={footerRef} className={`app-footer${isFeed ? ' app-footer--feed' : ''}`} aria-label="Ações da conta e navegação">
         <div className="app-footer__quick-actions">
-          <button type="button" onClick={() => navigate(HUD_PROFILE_PATH)} className="app-footer__profile" aria-label={user ? `Abrir perfil de @${user.username}` : 'Abrir perfil'} title="Meu perfil">
+          {!isFeed && <button type="button" onClick={() => navigate(HUD_PROFILE_PATH)} className="app-footer__profile" aria-label={user ? `Abrir perfil de @${user.username}` : 'Abrir perfil'} title="Meu perfil">
             <Avatar user={user} />
             <span className="app-footer__profile-copy"><strong>{user ? '@' + user.username : 'Perfil'}</strong>{user && <small>{soprosRestantes} sopros hoje</small>}</span>
             {isAdmin && <ShieldCheck size={14} aria-label="Administrador" />}
-          </button>
+          </button>}
           <button type="button" onClick={() => navigate(IS_LEAN_MODE ? '/feed?panel=create' : HUD_CREATE_PATH)} className="app-footer__create" aria-label="Começar uma conversa" title="Começar uma conversa">
             <Plus size={19} strokeWidth={2.4} aria-hidden="true" /><span>Começar</span>
           </button>
@@ -243,6 +270,7 @@ export default function BubbleHUD({ children }) {
               }}
             >
               <BolhaNavigationIcon />
+              {isFeed && <span className="map-navigation-label">Navegação</span>}
               {unreadSections.any && <span className="app-nav-bubble__badge" aria-hidden="true" />}
             </button>
           )}
@@ -264,4 +292,57 @@ function BolhaNavigationIcon() {
 
 function Avatar({ user }) {
   return <span className="app-avatar" aria-hidden="true">{user?.avatarUrl ? <img src={user.avatarUrl} alt="" /> : (user?.username?.[0] ?? 'B').toUpperCase()}</span>;
+}
+
+function MapAccountMenu({ user, wallet, onLogout }) {
+  const [open, setOpen] = useState(false);
+  const accountRef = useRef(null);
+  const toggleRef = useRef(null);
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const dialog = dialogRef.current;
+    dialog?.querySelector('a[href], button')?.focus();
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    const closeOutside = (event) => {
+      if (!accountRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('pointerdown', closeOutside, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('pointerdown', closeOutside, true);
+    };
+  }, [open]);
+
+  const close = () => setOpen(false);
+  return (
+    <div ref={accountRef} className="map-account" data-map-ui="true" onPointerDown={(event) => event.stopPropagation()}
+      onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+      <button ref={toggleRef} type="button" className="map-account__toggle" aria-label="Menu da conta" aria-expanded={open} aria-controls={open ? 'map-account-dialog' : undefined} onClick={() => setOpen((value) => !value)}>
+        <Avatar user={user} />
+      </button>
+      {open && (
+          <nav ref={dialogRef} id="map-account-dialog" className="map-account-popover" aria-label="Opções da conta">
+              <Link to={HUD_PROFILE_PATH} onClick={close}><span className="map-account__label">Perfil</span></Link>
+              <Link to="/wallet" onClick={close}>
+                <span className="map-account__label">Carteira</span> {wallet && <small>{wallet.remaining}/{wallet.limit} sopros diários</small>}
+              </Link>
+              <Link to="/notifications" onClick={close}><span className="map-account__label">Notificação</span></Link>
+              {IS_LEAN_MODE
+                ? <span className="map-account-bubble__unavailable"><span className="map-account__label">Configuração</span><small>Indisponível</small></span>
+                : <Link to="/settings" onClick={close}><span className="map-account__label">Configuração</span></Link>}
+              <span className="map-account-bubble__unavailable"><span className="map-account__label">Feedback</span><small>Em breve</small></span>
+              <button type="button" onClick={() => { close(); onLogout(); }}><span className="map-account__label">Sair</span></button>
+          </nav>
+      )}
+    </div>
+  );
 }

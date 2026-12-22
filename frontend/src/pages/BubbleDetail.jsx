@@ -38,7 +38,8 @@
 //        [🫧 Criar ramificacao]
 // ============================================================
 
-import { Fragment, useCallback, useContext, useEffect, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Clock3, Heart, MessageCircle, Share2, Trash2, Wind } from "lucide-react";
 import useAuth from "../hooks/useAuth";
@@ -47,6 +48,7 @@ import BubbleHUD from "../components/BubbleHUD";
 import useToast from "../hooks/useToast";
 import { useBubbleEvents } from "../hooks/useBubbleEvents";
 import api from "../services/api";
+import { updateCachedBubbleExpiry } from "../utils/bubbleLife";
 
 const REPORT_REASONS = [
   { value: "spam", label: "Spam ou publicidade" },
@@ -78,6 +80,9 @@ export default function BubbleDetail({ embedded = false }) {
   const [carregandoComentariosAnteriores, setCarregandoComentariosAnteriores] = useState(false);
   const [mostrarComents, setMostrarComents] = useState(true);
   const [animSopro, setAnimSopro] = useState(false);
+  const soproAnimationTimer = useRef(null);
+  const queryClient = useQueryClient();
+  useEffect(() => () => window.clearTimeout(soproAnimationTimer.current), []);
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState("spam");
   const [reportDetails, setReportDetails] = useState("");
@@ -291,12 +296,18 @@ export default function BubbleDetail({ embedded = false }) {
 
   const handleSopro = async () => {
     if (!bolha?._id) return; // CORRECAO: Protecao contra objeto indefinido
-    setAnimSopro(true);
-    setTimeout(() => setAnimSopro(false), 600);
     try {
       const res = await api.post(`/bubbles/${bolha._id}/sopro`);
+      if (res.data.success === true) {
+        window.clearTimeout(soproAnimationTimer.current);
+        setAnimSopro(true);
+        soproAnimationTimer.current = window.setTimeout(() => setAnimSopro(false), 600);
+        queryClient.setQueriesData({ queryKey: ['bubbles'] }, (cached) => (
+          updateCachedBubbleExpiry(cached, bolha._id, res.data.expiresAt)
+        ));
+      }
       // 🔥 Atualiza o usuário no AuthContext para refletir o novo saldo no BubbleHUD
-      if (refreshUser) await refreshUser();
+      if (refreshUser) await refreshUser().catch(() => {});
       await recarregar();
       mostrarMsg(`🫧 ${res.data.message || "Soprou! +15 min"}`, "sucesso");
     } catch (err) {
@@ -417,7 +428,7 @@ export default function BubbleDetail({ embedded = false }) {
         </div>
 
         {/* ===== CAMARA DO PENSAMENTO ===== */}
-        <article className="bubble-detail__hero">
+        <article className={`bubble-detail__hero${animSopro ? " is-sopro-confirmed" : ""}`}>
 
           {/* CONTEUDO CENTRAL - O PENSAMENTO */}
           <div className="bubble-detail__hero-content">

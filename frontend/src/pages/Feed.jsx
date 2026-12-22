@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { LocateFixed, MessageCircle, Move, Search } from 'lucide-react';
+import { LocateFixed, MessageCircle, Search, X } from 'lucide-react';
 import BubbleHUD from '../components/BubbleHUD';
 import { useBubbles } from '../hooks/useBubbles';
 import { getMobileMapCamera, layoutFeedBubbles, selectFeedBubbles } from '../utils/feedLayout';
@@ -9,10 +10,26 @@ import api from '../services/api';
 import CreateBubblePage from './CreateBubblePage';
 import useAuth from '../hooks/useAuth';
 import { accessLocation } from '../utils/accessDestination';
+import TimeContext from '../contexts/TimeContextValue';
+import { getBubbleLife } from '../utils/bubbleLife';
 
 const CATEGORY_COLORS = {
   sports: '#63c9aa', technology: '#78a7ff', science: '#b39aff', food: '#f0b77e',
   nature: '#9ecb7b', culture: '#eb94bf', society: '#81c3d1', 'open-conversation': '#c0a3ee',
+};
+
+// Keep familiar category names short inside the map; the full label remains
+// available on focus, to assistive technology and in the conversation.
+const MAP_CATEGORY_LABELS = {
+  sports: 'Esportes', technology: 'Tecnologia', science: 'Ciência',
+  food: 'Comida', nature: 'Natureza', culture: 'Cultura',
+  society: 'Sociedade', 'open-conversation': 'Conversas',
+};
+
+const getMapCategoryLabel = (category) => {
+  if (MAP_CATEGORY_LABELS[category.id]) return MAP_CATEGORY_LABELS[category.id];
+  const characters = Array.from(category.label);
+  return characters.length > 15 ? `${characters.slice(0, 14).join('').trimEnd()}…` : category.label;
 };
 
 const flattenConversations = (roots) => {
@@ -32,31 +49,53 @@ const flattenConversations = (roots) => {
   return [...conversations.values()];
 };
 
+function BubbleLifeRing({ expiresAt, descriptionId, showOnTouch }) {
+  const { timeNow } = useContext(TimeContext);
+  const life = getBubbleLife(expiresAt, timeNow);
+  return (
+    <>
+      {life && (
+        <svg className="feed-life-ring" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="49" pathLength="100" strokeDasharray={`${life.fraction * 100} 100`}
+            vectorEffect="non-scaling-stroke" />
+        </svg>
+      )}
+      <span id={descriptionId} className={`feed-life-label${showOnTouch ? ' feed-life-label--touch' : ''}`}>
+        {life ? `Vida: ${life.short}` : 'Tempo de vida indisponível'}
+      </span>
+    </>
+  );
+}
+
 function FloatingBubble({ node, index, reducedMotion, onOpen }) {
   const [imageError, setImageError] = useState(false);
+  const lifeDescriptionId = useId();
+  const categoryDescriptionId = useId();
   const bubble = node.bubble;
   const title = (bubble.title || bubble.content || 'Conversa sem título').trim();
   const color = CATEGORY_COLORS[node.category.id] || '#9db4c0';
-  const fontSize = Math.max(10, Math.min(15, node.size * 0.085));
+  const fontSize = Math.max(13, Math.min(17, node.size * 0.095));
+  const categoryLabel = getMapCategoryLabel(node.category);
   return (
     <motion.button
       type="button"
       aria-label={`Abrir conversa: ${title}`}
+      aria-describedby={`${categoryDescriptionId} ${lifeDescriptionId}`}
       data-feed-bubble="true"
       onClick={() => onOpen(node.id)}
-      initial={{ opacity: 0, scale: 0.82 }}
+      initial={reducedMotion ? false : { opacity: 0, scale: 0.82 }}
       animate={{ opacity: 1, scale: 1, x: node.x - node.size / 2, y: node.y - node.size / 2 }}
       exit={{ opacity: 0, scale: 0.82 }}
-      transition={{ type: 'spring', stiffness: 100, damping: 19, delay: Math.min(index * 0.018, 0.25) }}
-      className="absolute z-10 flex flex-col items-center justify-center overflow-hidden rounded-full border text-center text-white outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+      transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 100, damping: 19, delay: Math.min(index * 0.018, 0.25) }}
+      className="feed-conversation-bubble absolute z-10 flex flex-col items-center justify-center overflow-hidden rounded-full border text-center text-white outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
       style={{
-        width: node.size, height: node.size, borderColor: `${color}88`, fontSize,
-        background: imageError || !bubble.mediaUrl ? `radial-gradient(circle at 34% 27%, ${color}3d, #0b1220f2 72%)` : '#0b1220',
-        boxShadow: `inset 0 0 24px ${color}20, 0 8px 26px #02061755`,
+        width: node.size, height: node.size, borderColor: `${color}80`, fontSize,
+        background: imageError || !bubble.mediaUrl ? `radial-gradient(ellipse at 31% 17%, #d6ffed26, transparent 34%), radial-gradient(circle at 65% 90%, ${color}20, transparent 60%), #14241fe8` : '#14241f',
+        boxShadow: `inset 0 2px 5px #e6fff22e, inset 0 -12px 24px #071a1566, 0 6px 22px ${color}20`,
         touchAction: 'manipulation',
       }}
       whileHover={reducedMotion ? undefined : { scale: 1.035 }}
-      whileTap={{ scale: 0.97 }}
+      whileTap={reducedMotion ? undefined : { scale: 0.97 }}
     >
       {bubble.mediaUrl && !imageError && (
         <img
@@ -70,19 +109,25 @@ function FloatingBubble({ node, index, reducedMotion, onOpen }) {
         />
       )}
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/30 via-slate-950/60 to-slate-950/95" />
+      <span aria-hidden="true" className="feed-conversation-bubble__glint" />
+      <BubbleLifeRing expiresAt={bubble.expiresAt} descriptionId={lifeDescriptionId} showOnTouch={node.size >= 110} />
+      <span id={categoryDescriptionId} className="sr-only">{node.category.label}</span>
       <motion.span
         className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-1 px-[12%] py-3"
         animate={reducedMotion ? undefined : { y: [0, -3, 0] }}
         transition={{ duration: 6 + (index % 5) * 0.65, delay: (index % 6) * 0.25, repeat: Infinity, ease: 'easeInOut' }}
       >
-        {node.size >= 88 && <span className="max-w-full truncate text-[0.62em] font-medium uppercase tracking-wide text-slate-400">{node.category.label}</span>}
-        <span className="line-clamp-3 break-words font-semibold leading-tight">{title}</span>
-        <span className="flex items-center gap-1 text-[0.72em] leading-none text-slate-300">
+        {node.size >= 110 && <span className="feed-bubble-category">{categoryLabel}</span>}
+        <span className="feed-bubble-title line-clamp-3 break-words">{title}</span>
+        <span className="feed-bubble-comments flex items-center gap-1">
           <MessageCircle size={11} aria-hidden="true" />
           {bubble.commentsCount ?? bubble.comments?.length ?? 0}
         </span>
         {node.isLeaked && <span className="rounded-full bg-amber-300/15 px-2 py-0.5 text-[0.67em] font-bold text-amber-200">↗ Vazou para outros temas</span>}
       </motion.span>
+      <span className="feed-bubble-full-label" aria-hidden="true">
+        <strong>{title}</strong><span>{node.category.label}</span>
+      </span>
     </motion.button>
   );
 }
@@ -100,6 +145,27 @@ export default function Feed() {
   const cameraRef = useRef({ x: 0, y: 0 });
   const centeredViewportRef = useRef('');
   const topicInputRef = useRef(null);
+  const searchToggleRef = useRef(null);
+  const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  const [mapPulse, setMapPulse] = useState(0);
+
+  const toggleCompactSearch = () => {
+    if (compactSearchOpen) {
+      setCompactSearchOpen(false);
+      setBubbleQuery('');
+      requestAnimationFrame(() => searchToggleRef.current?.focus());
+    } else {
+      flushSync(() => setCompactSearchOpen(true));
+      topicInputRef.current?.focus();
+    }
+  };
+  useEffect(() => {
+    if (!compactSearchOpen) return undefined;
+    const timer = window.setTimeout(() => {
+      if (document.activeElement === searchToggleRef.current) topicInputRef.current?.focus();
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [compactSearchOpen]);
   const [bubbleQuery, setBubbleQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -315,15 +381,21 @@ export default function Feed() {
         onPointerCancel={handlePointerCancel}
         onClickCapture={handleMapClickCapture}
         className={`feed-stage relative h-[100dvh] min-h-[34rem] w-full overflow-hidden bg-[#10171b] ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-        style={{ backgroundImage: 'radial-gradient(ellipse at 53% 48%, rgba(81, 111, 102, 0.2), transparent 58%)', touchAction: 'none' }}
+        style={{ touchAction: 'none' }}
       >
         {searchParams.get('notice') === 'bubble-expired' && (
           <div data-map-ui="true" role="status" className="absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full border border-white/15 bg-[#17211c] px-4 py-2 text-center text-sm text-slate-200">
             Essa bolha já expirou ou não está mais disponível.
           </div>
         )}
-        <section data-map-ui="true" aria-label="Pesquisar bolhas publicadas" className="absolute left-5 top-4 z-40">
-          <form role="search" aria-label="Pesquisar bolhas publicadas" onSubmit={handleBubbleSearch} className="feed-stage__filter flex h-10 w-[min(16rem,calc(100vw-8rem))] items-center gap-2 rounded-full border border-white/[0.09] bg-[#17211c]/95 px-3.5 text-sm text-slate-300 shadow-sm transition-colors focus-within:border-emerald-100/30">
+        <section data-map-ui="true" aria-label="Pesquisar bolhas publicadas" className="map-search absolute left-5 top-4 z-40" data-expanded={compactSearchOpen} onKeyDown={(event) => {
+          if (event.key === 'Escape' && compactSearchOpen) toggleCompactSearch();
+        }}>
+          <button type="button" ref={searchToggleRef} className="map-search-toggle map-mobile-glass" aria-expanded={compactSearchOpen} aria-controls="feed-search-form" aria-label={compactSearchOpen ? 'Fechar busca' : 'Abrir busca de bolhas'} onClick={toggleCompactSearch}>
+              {compactSearchOpen ? <X size={17} aria-hidden="true" /> : <Search size={19} aria-hidden="true" />}
+              {!compactSearchOpen && <span className="map-search-label">Buscar</span>}
+          </button>
+          {compactSearchOpen && <form id="feed-search-form" role="search" aria-label="Pesquisar bolhas publicadas" onSubmit={handleBubbleSearch} className="feed-stage__filter">
             <button type="submit" aria-label="Pesquisar bolhas" title="Pesquisar bolhas" className="shrink-0 text-slate-400 transition-colors hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50 rounded-full">
               <Search size={16} strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -341,7 +413,7 @@ export default function Feed() {
               className="min-w-0 flex-1 bg-transparent py-2 text-sm text-slate-100 outline-none placeholder:text-slate-400"
             />
             <span id="feed-search-help" className="sr-only">Busque bolhas publicadas pelo título, conteúdo, assunto ou nome de usuário.</span>
-          </form>
+          </form>}
           {bubbleQuery.trim() && (
             <ul aria-label="Sugestões de bolhas publicadas" className="absolute left-0 top-12 z-50 m-0 max-h-80 w-[min(22rem,calc(100vw-3rem))] list-none overflow-y-auto rounded-2xl border border-white/10 bg-[#17211c]/[.98] p-1.5 shadow-2xl backdrop-blur-xl">
               {searchLoading ? (
@@ -404,7 +476,7 @@ export default function Feed() {
                 height: worldSize.height,
                 left: `calc(50% - ${worldSize.width / 2}px + ${pan.x}px)`,
                 top: `calc(50% - ${worldSize.height / 2}px + ${pan.y}px)`,
-                transition: isDragging ? 'none' : 'left 220ms ease-out, top 220ms ease-out',
+                transition: isDragging || reducedMotion ? 'none' : 'left 220ms ease-out, top 220ms ease-out',
               }}
             >
               <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
@@ -421,20 +493,6 @@ export default function Feed() {
                 </AnimatePresence>
               </div>
             </div>
-            <div data-map-ui="true" className="absolute bottom-20 right-4 z-40 flex items-center gap-2 sm:bottom-5 sm:right-5">
-              <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#17211c]/95 px-3 py-2 text-xs text-slate-300 shadow-sm">
-                <Move size={14} aria-hidden="true" /> Arraste para explorar
-              </span>
-              <button
-                type="button"
-                onClick={centerMap}
-                aria-label="Centralizar mapa"
-                title="Centralizar mapa"
-                className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-[#17211c]/95 text-slate-300 shadow-sm transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100/50"
-              >
-                <LocateFixed size={17} aria-hidden="true" />
-              </button>
-            </div>
             {(bubbleQuery.trim() ? searchResults.length > selected.length || searchHasMore : categoryBubbles.length > selected.length || hasNextPage) && (
               <button data-map-ui="true" type="button" onClick={loadMore} disabled={bubbleQuery.trim() ? searchLoading : isFetchingNextPage} className="feed-stage__load-more absolute left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-lg disabled:opacity-60">
                 {(bubbleQuery.trim() ? searchLoading : isFetchingNextPage) ? 'Carregando conversas…' : 'Mostrar mais conversas'}
@@ -442,6 +500,13 @@ export default function Feed() {
             )}
           </>
         )}
+        <div data-map-ui="true" className="map-center-controls">
+          {mapPulse > 0 && !reducedMotion && <span key={mapPulse} className="map-center-pulse" aria-hidden="true" />}
+          <button type="button" aria-label="Centralizar mapa" title="Centralizar mapa" onClick={() => {
+            centerMap();
+            setMapPulse((value) => value + 1);
+          }}><LocateFixed size={18} aria-hidden="true" /><span className="map-center-label">Centralizar</span></button>
+        </div>
       </div>
       {createOpen && signed && (
         <div className="lean-action-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) navigate('/feed', { replace: true }); }}>
