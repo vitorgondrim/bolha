@@ -57,7 +57,7 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
       maxOxygen: 100,
       oxygenDecayRate: OXYGEN.DECAY_RATE_DEFAULT,
       lastOxygenDecayCheck: new Date(Date.now() - 3600000),
-      expiresAt: expiry,
+      expiresAt: new Date(Date.now() - 10000),
       hasLeaked: false,
     });
 

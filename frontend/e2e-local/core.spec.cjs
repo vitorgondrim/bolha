@@ -39,7 +39,12 @@ test('public map, registration, creation, account menu and session', async ({ pa
   await navigation.click();
   await menu.getByRole('menuitem', { name: 'Perfil' }).click();
   await expect(page).toHaveURL(/\/profile/);
-  await page.getByRole('button', { name: 'Sair da conta' }).click();
+  // O modo atual não exibe Sair no HUD. Encerra a sessão pela API isolada.
+  const logout = await page.request.post(api + '/auth/logout', {
+    headers: { Origin: `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}` },
+  });
+  expect(logout.ok()).toBeTruthy();
+  await page.context().clearCookies();
   await expect(page).toHaveURL(/\/(?:$|access(?:\?|$))/);
   await page.goto('/profile');
   await expect(page).toHaveURL(/\/access/);
