@@ -1,3 +1,5 @@
+const { assertLocalTestMongoUri, connectLocalTestMongo } = require('./localTestMongo.cjs');
+if (require.main === module) assertLocalTestMongoUri(process.env.MONGO_URI);
 // ============================================================
 // BOLHA - REDE SOCIAL EFÊMERA
 // Arquivo: scripts/testBubbleHierarchy.js
@@ -15,12 +17,7 @@
 // Exit: 0 se passar, 1 se falhar
 // ============================================================
 
-const path = require('path');
-const dns = require('dns');
-dns.setServers(['8.8.8.8', '8.8.4.4']);
 
-const dotenv = require('dotenv');
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
 const logger = require('../src/utils/logger');
@@ -165,12 +162,13 @@ const cleanup = async () => {
 // ============================================================
 
 const runTest = async () => {
+  assertLocalTestMongoUri(process.env.MONGO_URI);
   console.log('\n==============================================');
   console.log(' TESTE DE HIERARQUIA - MENTE COLETIVA');
   console.log('==============================================\n');
 
   try {
-    await mongoose.connect(process.env.MONGO_URI);
+    await connectLocalTestMongo(mongoose, process.env.MONGO_URI);
     console.log('✓ Conectado ao MongoDB\n');
 
     // ---- SETUP ----

@@ -5,9 +5,6 @@
 // consumo (não reutilização) e rejeição de state ausente/inválido.
 // ============================================================
 
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
 const http = require('http');
 const express = require('express');
 const cookieParser = require('cookie-parser');

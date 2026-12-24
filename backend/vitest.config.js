@@ -13,7 +13,7 @@ export default defineConfig({
 
     // ─── Global Setup ───────────────────────────────────────
     // setup.js handles mongo-memory-server lifecycle per file
-    setupFiles: [],
+    setupFiles: ['tests/isolation.js'],
 
     // ─── Environment ────────────────────────────────────────
     environment: 'node',

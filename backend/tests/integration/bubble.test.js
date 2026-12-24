@@ -28,6 +28,7 @@ const Wallet = require('../../src/models/Wallet');
 const RefreshSession = require('../../src/models/RefreshSession');
 const { cloudinary } = require('../../src/middlewares/uploadMiddleware');
 const {
+  OXYGEN,
   checkAndProcessExpiredBubbles,
   handleBubbleDeath,
   injectOxygen,
@@ -62,6 +63,7 @@ describe('Bubble Integration Suite', () => {
           content: 'Bubble for expired batch processing.',
           author: user._id,
           oxygenLevel: 0,
+          expiresAt: new Date(Date.now() - 60_000),
           hasLeaked: false,
           lastOxygenDecayCheck: new Date(),
         }))
@@ -97,6 +99,7 @@ describe('Bubble Integration Suite', () => {
         author: user._id,
         topicGroupId,
         oxygenLevel: 0,
+        expiresAt: new Date(Date.now() - 60_000),
         diedAt: null,
       });
       const lessDiscussed = await Bubble.create({
@@ -150,6 +153,7 @@ describe('Bubble Integration Suite', () => {
         content: 'O fim desta conversa não deve ser processado duas vezes.',
         author: user._id,
         oxygenLevel: 0,
+        expiresAt: new Date(Date.now() - 60_000),
       });
       const child = await Bubble.create({
         title: 'Subbolha sem oxigênio suficiente',
@@ -198,10 +202,11 @@ describe('Bubble Integration Suite', () => {
         bubbleId: bubble._id,
         userId: user._id,
         source: 'like',
+          customAmount: 10,
       })));
 
       const updatedBubble = await Bubble.findById(bubble._id).lean();
-      expect(updatedBubble.oxygenLevel).toBe(100);
+      expect(updatedBubble.oxygenLevel).toBeCloseTo(100, 4);
       expect(updatedBubble.oxygenInjections).toHaveLength(5);
       expect(updatedBubble.lastOxygenDecayCheck.getTime()).toBeGreaterThan(
         new Date(Date.now() - 5 * 60 * 1000).getTime()
@@ -223,7 +228,10 @@ describe('Bubble Integration Suite', () => {
       await injectOxygen({ bubbleId: bubble._id, userId: user._id, source: 'like' });
 
       const updatedBubble = await Bubble.findById(bubble._id).lean();
-      expect(updatedBubble.oxygenLevel).toBeCloseTo(38, 1);
+      expect(updatedBubble.expiresAt.getTime()).toBe(
+        bubble.expiresAt.getTime() + 30_000
+      );
+      expect(updatedBubble.oxygenLevel).toBeCloseTo(50 + OXYGEN.INJECTION.LIKE, 2);
     });
   });
 
@@ -367,6 +375,21 @@ describe('Bubble Integration Suite', () => {
   });
 
   describe('Atomic like and dislike toggles', () => {
+    it('returns the actual partial lifetime gain at the cap and zero on unlike', async () => {
+      const { user, token } = await createTestUser({ username: 'partial_liker' });
+      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000 - 5000);
+      const bubble = await Bubble.create({
+        title: 'Ganho parcial', content: 'Teste de limite', author: user._id, expiresAt,
+      });
+      const added = await request(app).patch(`/api/bubbles/${bubble._id}/like`).set('Authorization', `Bearer ${token}`);
+      expect(added.status).toBe(200);
+      const saved = await Bubble.findById(bubble._id).lean();
+      expect(added.body.lifetimeAddedMs).toBe(saved.expiresAt.getTime() - expiresAt.getTime());
+      expect(added.body.lifetimeAddedMs).toBeLessThan(30000);
+      const removed = await request(app).patch(`/api/bubbles/${bubble._id}/like`).set('Authorization', `Bearer ${token}`);
+      expect(removed.body.lifetimeAddedMs).toBe(0);
+    });
+
     it('should not duplicate or double-extend concurrent identical reactions', async () => {
       const { user, token } = await createTestUser({ username: 'reaction_owner' });
       const likeExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -386,7 +409,7 @@ describe('Bubble Integration Suite', () => {
       const savedLikeBubble = await Bubble.findById(likeBubble._id).lean();
       expect(savedLikeBubble.likes.length).toBeLessThanOrEqual(1);
       expect(savedLikeBubble.expiresAt.getTime() - likeExpiry.getTime()).toBe(
-        savedLikeBubble.likes.length === 1 ? 10 * 60 * 1000 : 0
+        savedLikeBubble.likes.length === 1 ? 30_000 : 0
       );
 
       const dislikeExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -433,7 +456,7 @@ describe('Bubble Integration Suite', () => {
 
       const savedBubble = await Bubble.findById(bubble._id).lean();
       expect(savedBubble.likes).toHaveLength(2);
-      expect(savedBubble.expiresAt.getTime()).toBe(initialExpiry.getTime() + 20 * 60 * 1000);
+      expect(savedBubble.expiresAt.getTime()).toBe(initialExpiry.getTime() + 60_000);
       const expectedOxygen = Math.min(
         savedBubble.maxOxygen,
         Math.max(0, ((savedBubble.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000)) * savedBubble.oxygenDecayRate)
@@ -565,7 +588,7 @@ describe('Bubble Integration Suite', () => {
       expect(responses.map((response) => response.status)).toEqual([201, 201]);
       const savedBubble = await Bubble.findById(bubble._id).lean();
       expect(savedBubble.commentsCount).toBe(2);
-      expect(savedBubble.expiresAt.getTime()).toBe(initialExpiry.getTime() + 60 * 60 * 1000);
+      expect(savedBubble.expiresAt.getTime()).toBe(initialExpiry.getTime() + 120_000);
       const expectedOxygen = Math.min(
         savedBubble.maxOxygen,
         Math.max(0, ((savedBubble.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000)) * savedBubble.oxygenDecayRate)
@@ -696,7 +719,8 @@ describe('Bubble Integration Suite', () => {
       expect(publicUserBubbles.body.bubbles.map((bubble) => bubble._id)).toContain(String(publicBubble._id));
       expect(publicUserBubbles.body.bubbles.map((bubble) => bubble._id)).not.toContain(String(anonymousBubble._id));
 
-      const publicProfile = await request(app).get(`/api/users/${owner.user.username}`);
+      const publicProfile = await request(app).get(`/api/users/${owner.user.username}`)
+        .set('Authorization', `Bearer ${owner.token}`);
       expect(publicProfile.body.activeBubbles.map((bubble) => bubble._id)).not.toContain(String(anonymousBubble._id));
 
       const ownProfile = await request(app)
@@ -769,6 +793,7 @@ describe('Bubble Integration Suite', () => {
         const linkedUser = await User.findById(user._id);
         expect(linkedUser.googleId).toBe('google-email-link-id');
         expect(linkedUser.email).toBe('a@gmail.com');
+        expect(linkedUser.authProvider).toBe('local');
       } finally {
         global.fetch = previousFetch;
         if (previousClientId === undefined) {
@@ -1151,7 +1176,7 @@ describe('Bubble Integration Suite', () => {
         author: author.user._id,
         oxygenLevel: 40,
         maxOxygen: 200,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 9.6 * 60 * 60 * 1000),
       });
 
       const response = await request(app)
@@ -1242,7 +1267,7 @@ describe('Bubble Integration Suite', () => {
 
       // ─── FINAL ASSERT: oxygenLevel = 100 + 40 = 140 ──────
       const updatedBubble = await Bubble.findById(bubble._id).lean();
-      expect(updatedBubble.oxygenLevel).toBeCloseTo(140, 3); // initial 100 + 40, less elapsed decay
+      expect(updatedBubble.expiresAt.getTime()).toBe(bubble.expiresAt.getTime() + 15 * 60 * 1000);
       // Only 1 sopro entry in the array
       expect(updatedBubble.sopros).toHaveLength(1);
     });
@@ -1310,7 +1335,7 @@ describe('Bubble Integration Suite', () => {
       expect(updatedUser.soprosPurchased).toBe(9);
       expect(updatedUser.totalSoprosGiven).toBe(1);
       expect(updatedBubble.sopros).toHaveLength(1);
-      expect(updatedBubble.oxygenLevel).toBeCloseTo(140, 3);
+      expect(updatedBubble.expiresAt.getTime()).toBe(bubble.expiresAt.getTime() + 15 * 60 * 1000);
     });
 
     it('should not spend the legacy purchased counter when the wallet has no balance', async () => {
@@ -1452,8 +1477,8 @@ describe('Bubble Integration Suite', () => {
 
       expect(bulkDecayCalls).toHaveLength(1);
       const updatedBubble = await Bubble.findById(bubble._id).lean();
-      expect(updatedBubble.oxygenLevel).toBeLessThan(80);
-      expect(updatedBubble.oxygenLevel).toBeGreaterThan(79.8);
+      expect(updatedBubble.expiresAt.getTime()).toBe(bubble.expiresAt.getTime());
+      expect(updatedBubble.oxygenLevel).toBeCloseTo(50, 2);
     });
   });
 });

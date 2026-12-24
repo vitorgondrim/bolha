@@ -90,3 +90,8 @@ docs/
 !backend/RENDER_INSTRUCTIONS.md
 !frontend/VERCEL_INSTRUCTIONS.md
 
+# Apenas a documentação operacional revisada acompanha o repositório.
+!docs/
+docs/*
+!docs/modo-enxuto.md
+

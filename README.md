@@ -11,6 +11,12 @@ Rede social efêmera: ideias recebem conversa, podem se agrupar em bolhas mãe e
 
 ## Configuração local no Windows
 
+Para testar sem Atlas ou serviços pagos, use o ambiente isolado descrito em
+[LOCAL_DEVELOPMENT.txt](backend/scripts/LOCAL_DEVELOPMENT.txt). Ele usa
+`bolha_dev_test` e não carrega o `.env` habitual.
+
+### Ambiente habitual
+
 1. Configure o MongoDB e preencha `backend/.env` com `MONGO_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` (diferente da chave anterior), `FRONTEND_URL=http://localhost:5173` e, se necessário, `PORT=5000`.
 2. Para imagens, configure também `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` e `CLOUDINARY_API_SECRET`.
 3. Para login Google, configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_CALLBACK_URL=http://localhost:5000/api/auth/google/callback` no painel Google e no arquivo de ambiente do backend.
@@ -28,6 +34,11 @@ Rede social efêmera: ideias recebem conversa, podem se agrupar em bolhas mãe e
 7. Acesse `http://localhost:5173`. A API responde em `http://localhost:5000/health`.
 
 Os arquivos `.env` são locais e não devem ser enviados ao Git, compartilhados em conversas ou incluídos em capturas de tela.
+
+O ambiente publicado recebe suas variáveis nos painéis do Render e da Vercel.
+Mantenha configurações e credenciais de produção separadas das de desenvolvimento.
+Os scripts de manutenção deste checkout aceitam apenas bancos locais terminados
+em `_test`; não aponte esses scripts para produção.
 
 ## Verificações
 
@@ -62,21 +73,10 @@ Os testes E2E do Playwright iniciam seus próprios servidores e usam por padrão
 - O checkout e o webhook de pagamento usam a mesma configuração Mercado Pago acima. O saldo só é creditado após o backend consultar e validar a confirmação do pagamento; notificações repetidas não duplicam créditos.
 - Antes de habilitar cobranças reais, defina e implemente a política de estornos/contestações: o provedor pode reverter uma cobrança após os sopros terem sido usados.
 
-## Banco existente
+## Manutenção de dados
 
-Se o MongoDB já contém bolhas criadas antes do agrupamento por assunto e da vitalidade por oxigênio, faça um backup e execute uma vez, na pasta `backend`:
-
-```powershell
-npm.cmd run migrate:bubbles
-```
-
-Essa migração preenche campos novos ausentes, deriva o oxigênio a partir da validade já salva e cria vetores temáticos compatíveis com o agrupamento atual. Ela não remove conteúdo diretamente; bolhas que já venceram podem entrar na política TTL existente de limpeza após a migração. Para atualizar apenas vetores ausentes ou vazios depois de uma migração anterior, use `npm.cmd run migrate:topic-vectors`.
-
-
-Para preservar o anonimato em notificacoes antigas enquanto a bolha relacionada ainda existe, faca um backup e execute na pasta backend:
-
-```powershell
-npm.cmd run migrate:notification-privacy
-```
-
-Essa atualizacao apenas marca notificacoes ligadas a bolhas anonimas; ela nao remove registros.
+Os comandos de migração neste checkout exigem MONGO_URI explícita com
+loopback, porta e banco terminado em _test, por exemplo
+mongodb://127.0.0.1:27018/bolha_dev_test. Eles não carregam backend/.env.
+Execute primeiro em uma base fictícia isolada. Migrações de produção exigem
+procedimento próprio, revisão e backup verificado; estes scripts as recusam.

@@ -1,3 +1,4 @@
+process.env.BOLHA_EXPERIENCE_MODE = 'full';
 const crypto = require('node:crypto');
 const {
   startMemoryServer,

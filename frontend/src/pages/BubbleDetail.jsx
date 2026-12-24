@@ -38,15 +38,17 @@
 //        [🫧 Criar ramificacao]
 // ============================================================
 
-import { useCallback, useContext, useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Clock3, Heart, MessageCircle, Share2, Trash2, Wind } from "lucide-react";
+import { Fragment, useCallback, useContext, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router-dom";
+import ConversationScene from "../components/ConversationScene";
 import useAuth from "../hooks/useAuth";
 import TimeContext from "../contexts/TimeContextValue";
-import BubbleHUD from "../components/BubbleHUD";
 import useToast from "../hooks/useToast";
 import { useBubbleEvents } from "../hooks/useBubbleEvents";
 import api from "../services/api";
+import { updateCachedBubbleExpiry } from "../utils/bubbleLife";
+import useSceneFeedback, { isConfirmedLike } from "../hooks/useSceneFeedback";
 
 const REPORT_REASONS = [
   { value: "spam", label: "Spam ou publicidade" },
@@ -57,10 +59,13 @@ const REPORT_REASONS = [
   { value: "other", label: "Outro motivo" },
 ];
 
-export default function BubbleDetail() {
+function DetailFrame({ children }) {
+  return <Fragment>{children}</Fragment>;
+}
+
+export default function BubbleDetail({ embedded = false }) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const { user, refreshUser } = useAuth();
   const { timeNow } = useContext(TimeContext);
 
@@ -69,11 +74,9 @@ export default function BubbleDetail() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [msg, setMsg] = useState({ texto: "", tipo: "" });
-  const [comentario, setComentario] = useState("");
   const [comentEnviando, setComentEnviando] = useState(false);
-  const [carregandoComentariosAnteriores, setCarregandoComentariosAnteriores] = useState(false);
-  const [mostrarComents, setMostrarComents] = useState(true);
-  const [animSopro, setAnimSopro] = useState(false);
+  const { feedback, gain, announcement, getVisit, trigger, cancelLike, showGain } = useSceneFeedback(id);
+  const queryClient = useQueryClient();
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState("spam");
   const [reportDetails, setReportDetails] = useState("");
@@ -100,8 +103,12 @@ export default function BubbleDetail() {
         if (!cancel) {
           setBolha(res.data.bubble);
         }
-      } catch {
+      } catch (error) {
         if (!cancel) {
+          if (error.response?.status === 404 || error.response?.status === 410) {
+            navigate('/feed?notice=bubble-expired', { replace: true });
+            return;
+          }
           setErro("Bolha nao encontrada");
           setMsg({ texto: "Essa bolha estourou ou nao existe", tipo: "erro" });
         }
@@ -111,7 +118,7 @@ export default function BubbleDetail() {
     }
     carregar();
     return () => { cancel = true; };
-  }, [id]);
+  }, [id, navigate]);
 
   // ============================================================
   // SOCKET: EVENTOS EM TEMPO REAL (substitui polling)
@@ -192,40 +199,12 @@ export default function BubbleDetail() {
     }
   };
 
-  const carregarComentariosAnteriores = async () => {
-    if (!bolha?._id || !bolha.commentsHasMore || carregandoComentariosAnteriores) return;
-
-    setCarregandoComentariosAnteriores(true);
-    try {
-      const page = (bolha.commentsPage || 1) + 1;
-      const res = await api.get(`/bubbles/${id}/comments`, { params: { page } });
-      setBolha((prev) => {
-        if (!prev || prev._id !== bolha._id) return prev;
-        const existingIds = new Set((prev.comments || []).map((comment) => String(comment._id)));
-        const olderComments = (res.data.comments || []).filter(
-          (comment) => !existingIds.has(String(comment._id))
-        );
-        return {
-          ...prev,
-          comments: [...olderComments, ...(prev.comments || [])],
-          commentsCount: res.data.commentsCount,
-          commentsPage: res.data.page,
-          commentsHasMore: res.data.hasMore,
-        };
-      });
-    } catch (err) {
-      toast.error(err.response?.data?.message || "Erro ao carregar comentários");
-    } finally {
-      setCarregandoComentariosAnteriores(false);
-    }
-  };
-
   // ============================================================
   // CALCULOS
   // ============================================================
   if (carregando) {
     return (
-      <BubbleHUD>
+      <DetailFrame embedded={embedded}>
         <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
           {/* Animacao de entrada na bolha */}
           <div className="relative w-24 h-24">
@@ -236,13 +215,13 @@ export default function BubbleDetail() {
           </div>
           <p className="text-xs text-slate-500 animate-pulse">Entrando na camara...</p>
         </div>
-      </BubbleHUD>
+      </DetailFrame>
     );
   }
 
   if (erro || !bolha) {
     return (
-      <BubbleHUD>
+      <DetailFrame embedded={embedded}>
         <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
           <span className="text-6xl animate-float">🌪️</span>
           <p className="text-sm text-slate-500">{erro || "Bolha estourou"}</p>
@@ -253,13 +232,12 @@ export default function BubbleDetail() {
             ← Voltar para o mapa
           </button>
         </div>
-      </BubbleHUD>
+      </DetailFrame>
     );
   }
 
   const likes = bolha?.likes?.length || 0;
   const sopros = bolha?.sopros?.length || 0;
-  const conexoes = likes + sopros;
   const tempoRestante = bolha?.expiresAt ? new Date(bolha.expiresAt).getTime() - timeNow : 0;
   const bolhaAtiva = Boolean(bolha && !bolha.diedAt && tempoRestante > 0);
   const vidaPct = Math.max(0, Math.min(1, tempoRestante / (48 * 60 * 60 * 1000)));
@@ -273,9 +251,14 @@ export default function BubbleDetail() {
   const handleCurtir = async () => {
     if (!bolha?._id) return; // CORRECAO: Protecao contra objeto indefinido
     try {
-      await api.patch(`/bubbles/${bolha._id}/like`);
+      const visit = getVisit();
+      const result = await api.patch(`/bubbles/${bolha._id}/like`);
+      if (isConfirmedLike(result.data)) {
+        trigger("like", visit);
+        showGain("like", result.data.lifetimeAddedMs, visit);
+      }
+      else if (result.data?.message === "Like removido.") cancelLike(visit);
       await recarregar();
-      mostrarMsg(jaCurtiu ? "💔 Like removido" : "❤️ Curtiu! +30 segundos de vida", "sucesso");
     } catch (err) {
       mostrarMsg(err.response?.data?.message || "Erro", "erro");
     }
@@ -283,39 +266,35 @@ export default function BubbleDetail() {
 
   const handleSopro = async () => {
     if (!bolha?._id) return; // CORRECAO: Protecao contra objeto indefinido
-    setAnimSopro(true);
-    setTimeout(() => setAnimSopro(false), 600);
     try {
+      const visit = getVisit();
       const res = await api.post(`/bubbles/${bolha._id}/sopro`);
+      if (res.data.success === true) {
+        trigger("breath", visit);
+        showGain("breath", res.data.lifetimeAddedMs, visit);
+        queryClient.setQueriesData({ queryKey: ['bubbles'] }, (cached) => (
+          updateCachedBubbleExpiry(cached, bolha._id, res.data.expiresAt)
+        ));
+      }
       // 🔥 Atualiza o usuário no AuthContext para refletir o novo saldo no BubbleHUD
-      if (refreshUser) await refreshUser();
+      if (refreshUser) await refreshUser().catch(() => {});
       await recarregar();
-      mostrarMsg(`🫧 ${res.data.message || "Soprou! +15 min"}`, "sucesso");
     } catch (err) {
       mostrarMsg(err.response?.data?.message || "Erro ao soprar", "erro");
     }
   };
 
-  const handleComentario = async (e) => {
-    e.preventDefault();
-    if (!comentario.trim() || !bolha?._id) return; // CORRECAO: Protecao contra objeto indefinido
+  const handleComentario = async (text, parentCommentId) => {
+    if (!text.trim() || !bolha?._id) return false;
     setComentEnviando(true);
     try {
-      const res = await api.post(`/bubbles/${id}/comment`, { text: comentario.trim() });
-      setBolha((prev) => prev ? {
-        ...prev,
-        comments: res.data.comments || prev.comments || [],
-        commentsCount: res.data.commentsCount ?? prev.commentsCount ?? 0,
-        commentsPage: res.data.commentsPage ?? prev.commentsPage ?? 1,
-        commentsHasMore: res.data.commentsHasMore ?? prev.commentsHasMore ?? false,
-        hasLeaked: res.data.hasLeaked ?? prev.hasLeaked,
-      } : prev);
-      setMostrarComents(true);
+      const res = await api.post("/bubbles/" + id + "/comment", { text: text.trim(), ...(parentCommentId ? { parentCommentId } : {}) });
       await recarregar();
-      setComentario("");
-      mostrarMsg(`💬 ${res.data.message || "Comentario +30min"}`, "sucesso");
+      mostrarMsg(res.data.message || "Comentário adicionado! +1 minuto de vida.", "sucesso");
+      return true;
     } catch (err) {
       mostrarMsg(err.response?.data?.message || "Erro ao comentar", "erro");
+      return false;
     } finally {
       setComentEnviando(false);
     }
@@ -343,267 +322,37 @@ export default function BubbleDetail() {
   };
 
   return (
-    <BubbleHUD>
-      {/* Efeito de fundo - como se estivesse dentro da bolha */}
-      <div className="bubble-detail relative space-y-5">
-
-        {/* ===== MENSAGEM FLUTUANTE ===== */}
-        {msg.texto && (
-          <div className={`rounded-full px-5 py-2.5 text-xs font-bold text-center backdrop-blur-xl shadow-lg ${
-            msg.tipo === "erro"
-              ? "bg-rose-500/20 border border-rose-400/30 text-rose-300 shadow-rose-500/10"
-              : msg.tipo === "sucesso"
-              ? "bg-lime-500/20 border border-lime-400/30 text-lime-300 shadow-lime-500/10"
-              : "bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 shadow-cyan-500/10"
-          }`}>
-            {msg.texto}
-          </div>
-        )}
-
-        {/* ===== CABECALHO FLUTUANTE ===== */}
-        <div className="bubble-detail__header flex items-center justify-between px-1">
-          <button
-            onClick={() => location.state?.fromBubble
-              ? navigate(`/bubble/${location.state.fromBubble}`)
-              : location.state?.fromExplore
-                ? navigate(location.state.fromExplore.path, { state: { restoreExploreScrollY: location.state.fromExplore.scrollY } })
-                : navigate("/feed")}
-            title={location.state?.fromBubbleTitle ? `Voltar para: ${location.state.fromBubbleTitle}` : undefined}
-            className="bubble-detail__back inline-flex min-h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.035] px-4 text-sm font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-            {location.state?.fromBubble ? "Voltar à conversa anterior" : location.state?.fromExplore ? "Voltar para Explorar" : "Voltar ao mapa"}
-          </button>
-
-          <div className="bubble-detail__header-actions flex items-center gap-2">
-            <span className="bubble-detail__connections">{conexoes} {conexoes === 1 ? "conexão" : "conexões"}</span>
-
-            {bolha.hasLeaked && (
-              <span className="bubble-detail__leaked">
-                <Share2 size={13} aria-hidden="true" /> Vazou para outros temas
-              </span>
-            )}
-
-            {ehAutor && (
-              <button
-                onClick={async () => {
-                  if (!bolha?._id) return; // CORRECAO: Protecao contra objeto indefinido
-                  if (!window.confirm("Tem certeza que deseja excluir esta bolha? Esta ação não pode ser desfeita.")) return;
-                  try {
-                    await api.delete(`/bubbles/${bolha._id}`);
-                    navigate("/feed");
-                  } catch {
-                    mostrarMsg("Erro ao excluir", "erro");
-                  }
-                }}
-                className="bubble-detail__delete"
-                aria-label="Excluir bolha"
-                title="Excluir bolha"
-              >
-                <Trash2 size={16} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* ===== CAMARA DO PENSAMENTO ===== */}
-        <article className="bubble-detail__hero">
-
-          {/* CONTEUDO CENTRAL - O PENSAMENTO */}
-          <div className="bubble-detail__hero-content">
-            {bolha?.subject && bolha.subject !== "Geral" && (
-              <span className="bubble-detail__tag">{bolha.subject}</span>
-            )}
-            <h1 className="bubble-detail__title">
-              {bolha?.title || "..."}
-            </h1>
-
-            {bolha?.mediaUrl && !mediaLoadError && (
-              <figure className="bubble-detail__media">
-                <img
-                  src={bolha.mediaUrl}
-                  alt="Imagem anexada à conversa"
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setMediaLoadError(true)}
-                  className="mx-auto max-h-[min(68vh,44rem)] w-full object-contain"
-                />
-              </figure>
-            )}
-
-            {bolha?.content && (
-              <p className="bubble-detail__copy">{bolha.content}</p>
-            )}
-
-            <div className="bubble-detail__author-row">
-              <button
-                onClick={() => navigate(`/profile/${bolha.author?.username}`)}
-                className="bubble-detail__author"
-              >
-                <span className="bubble-detail__avatar">
-                  {(bolha.author?.username || "A").charAt(0).toUpperCase()}
-                </span>
-                <span>
-                  @{bolha.author?.username || "anonimo"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setReportTarget({ type: "bubble" })}
-                className="bubble-detail__report"
-              >
-                Denunciar
-              </button>
-            </div>
-
-            {/* Tempo de vida */}
-            <div className="bubble-detail__life">
-              <div className="bubble-detail__life-label">
-                <Clock3 size={15} aria-hidden="true" />
-                <span className={tempoRestante < 3600000 ? "text-orange-200" : ""}>
-                  {tempoRestante > 0
-                  ? `${Math.floor(tempoRestante / 3600000)}h ${Math.floor((tempoRestante % 3600000) / 60000)}m restante`
-                  : "Expirada"}
-                </span>
-                {tempoRestante > 0 && <span>{Math.round(vidaPct * 100)}% de vida</span>}
-              </div>
-            </div>
-
-            {/* Barra de vida - ORGANICA */}
-            {tempoRestante > 0 && (
-              <div className="bubble-detail__life-bar">
-                <div className="relative h-1.5 rounded-full bg-black/40 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-1000 ${
-                      vidaPct < 0.15 ? "bg-gradient-to-r from-rose-400 to-orange-400" : vidaPct < 0.35 ? "bg-gradient-to-r from-orange-400 to-amber-400" : "bg-gradient-to-r from-slate-400 to-slate-500"
-                    }`}
-                    style={{ width: `${Math.max(3, vidaPct * 100)}%` }}
-                  />
-                  {/* Brilho na barra */}
-                  <div
-                    className="absolute top-0 bottom-0 w-6 bg-white/10 blur-sm rounded-full"
-                    style={{
-                      left: `${Math.max(3, vidaPct * 100)}%`,
-                      animation: "pulse 2s ease-in-out infinite",
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* ORBE DE ACOES - flutuando */}
-          <div className="bubble-detail__engagement">
-            <div className="bubble-detail__actions">
-              <button
-                onClick={handleCurtir}
-                disabled={!bolhaAtiva}
-                aria-pressed={jaCurtiu}
-                className={`bubble-detail__action ${jaCurtiu ? "is-active" : ""}`}
-              >
-                <Heart size={16} aria-hidden="true" />
-                <span>Curtir</span>
-                <span>{likes}</span>
-              </button>
-
-              <button
-                onClick={handleSopro}
-                disabled={!bolhaAtiva}
-                aria-pressed={jaSoprou}
-                className={`bubble-detail__action ${jaSoprou ? "is-active" : ""} ${animSopro ? "is-animating" : ""}`}
-              >
-                <Wind size={16} aria-hidden="true" />
-                <span>Penso assim</span>
-                <span>{sopros}</span>
-              </button>
-
-              <button
-                onClick={() => setMostrarComents(!mostrarComents)}
-                aria-expanded={mostrarComents}
-                className={`bubble-detail__action ${mostrarComents ? "is-active" : ""}`}
-              >
-                <MessageCircle size={16} aria-hidden="true" />
-                <span>Comentários</span>
-                <span>{bolha.commentsCount ?? bolha.comments?.length ?? 0}</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleComentario} className="bubble-detail__comment-form">
-              <input
-                value={comentario}
-                onChange={(e) => setComentario(e.target.value)}
-                placeholder="Escreva um comentário… (+30 min de conversa)"
-                disabled={!bolhaAtiva}
-                aria-label="Escreva um comentário"
-              />
-              <button
-                type="submit"
-                disabled={!bolhaAtiva || !comentario.trim() || comentEnviando}
-                className="bubble-detail__comment-submit"
-              >
-                {comentEnviando ? "Enviando…" : "Comentar"}
-              </button>
-            </form>
-          </div>
-
-          {mostrarComents && (
-            <section className="bubble-detail__comments" aria-label="Comentários da conversa">
-              <div className="bubble-detail__section-heading">
-                <div>
-                  <h2>Comentários</h2>
-                  <p>Continue a conversa com uma ideia sua.</p>
-                </div>
-                <span>{bolha.commentsCount ?? bolha.comments?.length ?? 0}</span>
-              </div>
-              {bolha.commentsHasMore && (
-                <button
-                  type="button"
-                  onClick={carregarComentariosAnteriores}
-                  disabled={carregandoComentariosAnteriores}
-                  className="bubble-detail__load-comments"
-                >
-                  {carregandoComentariosAnteriores ? "Carregando..." : "Carregar comentários anteriores"}
-                </button>
-              )}
-              {bolha.comments?.length ? (
-                bolha.comments.map((c) => (
-                  <article key={c._id || c.createdAt} className="bubble-detail__comment">
-                    <div className="bubble-detail__comment-avatar">
-                      {(c.username || c.author?.username || "A").charAt(0).toUpperCase()}
-                    </div>
-                    <div className="bubble-detail__comment-body">
-                      <div className="bubble-detail__comment-meta">
-                        <span
-                          className="cursor-pointer"
-                          onClick={() => navigate(`/profile/${c.username || c.author?.username}`)}
-                        >
-                          @{c.username || c.author?.username || "anonimo"}
-                        </span>
-                        {c.createdAt && (
-                          <span>
-                            {new Date(c.createdAt).toLocaleTimeString()}
-                          </span>
-                        )}
-                      </div>
-                      <p>{c.text}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReportTarget({ type: "comment", id: c._id })}
-                      className="bubble-detail__comment-report"
-                    >
-                      Denunciar
-                    </button>
-                  </article>
-                ))
-              ) : (
-                <p className="bubble-detail__empty-comments">Ainda não há comentários. Seja a primeira pessoa a responder.</p>
-              )}
-            </section>
-          )}
-        </article>
-
-      </div>
+    <DetailFrame embedded={embedded}>
+      <ConversationScene
+        bubble={bolha}
+        active={bolhaAtiva}
+        lifePct={vidaPct}
+        timeLabel={tempoRestante > 0 ? Math.floor(tempoRestante / 3600000) + "h " + Math.floor((tempoRestante % 3600000) / 60000) + "m restantes" : "Expirada"}
+        author={bolha.author?.username}
+        likes={likes}
+        sopros={sopros}
+        liked={jaCurtiu}
+        breathed={jaSoprou}
+        feedback={feedback}
+        gain={gain}
+        announcement={announcement}
+        isAuthor={ehAutor}
+        mediaLoadError={mediaLoadError}
+        onMediaError={() => setMediaLoadError(true)}
+        onLike={handleCurtir}
+        onSopro={handleSopro}
+        onDelete={async () => {
+          if (!window.confirm("Tem certeza que deseja excluir esta bolha? Esta ação não pode ser desfeita.")) return;
+          try {
+            await api.delete("/bubbles/" + bolha._id);
+            navigate("/feed");
+          } catch { mostrarMsg("Erro ao excluir", "erro"); }
+        }}
+        onReport={(commentId) => setReportTarget(commentId ? { type: "comment", id: commentId } : { type: "bubble" })}
+        onComment={handleComentario}
+        submitting={comentEnviando}
+        message={msg}
+      />
       {reportTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <form
@@ -668,6 +417,6 @@ export default function BubbleDetail() {
           </form>
         </div>
       )}
-    </BubbleHUD>
+    </DetailFrame>
   );
 }

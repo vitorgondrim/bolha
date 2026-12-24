@@ -3,15 +3,17 @@
 // Rota: /auth/google/success
 // ============================================================
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import PublicLayout from '../components/layout/PublicLayout';
+import { takeGoogleDestination } from '../utils/accessDestination';
 
 export default function GoogleAuthCallback() {
   const navigate = useNavigate();
   const { user, revalidateAuth } = useAuth();
   const [validating, setValidating] = useState(true);
+  const redirected = useRef(false);
 
   // Revalidar autenticação ao montar
   useEffect(() => {
@@ -29,12 +31,14 @@ export default function GoogleAuthCallback() {
 
   // Redirecionar SOMENTE depois que a validação terminar
   useEffect(() => {
-    if (validating) return;
+    if (validating || redirected.current) return;
+    redirected.current = true;
 
     if (user) {
-      navigate('/feed', { replace: true });
+      navigate('/access', { replace: true, state: { authTransition: true, returnTo: takeGoogleDestination() } });
     } else {
-      navigate('/', { replace: true });
+      const destination = takeGoogleDestination();
+      navigate(destination ? '/access?returnTo=' + encodeURIComponent(destination) : '/access', { replace: true });
     }
   }, [user, validating, navigate]);
 

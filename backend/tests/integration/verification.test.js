@@ -1,3 +1,4 @@
+process.env.BOLHA_EXPERIENCE_MODE = 'full';
 const {
   startMemoryServer,
   stopMemoryServer,
@@ -105,7 +106,8 @@ describe('verification endpoints', () => {
       reason: 'Official organization.',
     }]);
 
-    const publicProfile = await request(app).get(`/api/users/${member.user.username}`);
+    const publicProfile = await request(app).get(`/api/users/${member.user.username}`)
+      .set('Authorization', `Bearer ${admin.token}`);
     expect(publicProfile.body.user.verificationTypes).toContain('network');
     expect(publicProfile.body.user).not.toHaveProperty('verificationHistory');
 

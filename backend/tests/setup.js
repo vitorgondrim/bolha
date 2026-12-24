@@ -11,51 +11,19 @@ const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const jwt = require('jsonwebtoken');
 const User = require('../src/models/User');
-const path = require('path');
-
-// Load .env from backend root
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 // ─── Global mongo instance (per file) ────────────────────────
 let mongoServer;
-
-const getLocalTestMongoUri = () => {
-  const uri = process.env.MONGO_TEST_URI;
-  if (!uri) return null;
-
-  let parsedUri;
-  try {
-    parsedUri = new URL(uri);
-  } catch {
-    throw new Error('MONGO_TEST_URI deve ser uma URI MongoDB local de teste.');
-  }
-
-  const databaseName = parsedUri.pathname.replace(/^\//, '');
-  if (
-    parsedUri.protocol !== 'mongodb:' ||
-    !['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsedUri.hostname) ||
-    !databaseName.endsWith('_test')
-  ) {
-    throw new Error('MONGO_TEST_URI deve apontar para um banco local cujo nome termine em _test.');
-  }
-
-  return uri;
-};
 
 /**
  * Starts an in-memory MongoDB.
  * Call in describe-level `beforeAll` in each test file.
  */
 async function startMemoryServer() {
-  const localTestUri = getLocalTestMongoUri();
-  if (localTestUri) {
-    await mongoose.connect(localTestUri);
-    return;
-  }
-
-  mongoServer = await MongoMemoryServer.create();
-  const uri = mongoServer.getUri();
+  mongoServer = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
+  const uri = mongoServer.getUri('bolha_test');
   await mongoose.connect(uri);
+  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 }
 
 /**
@@ -74,6 +42,9 @@ async function stopMemoryServer() {
  * Call in `afterEach`.
  */
 async function clearDatabase() {
+  if (!mongoServer || mongoose.connection.name !== 'bolha_test') {
+    throw new Error('A limpeza exige o banco temporário criado pelo teste.');
+  }
   const collections = mongoose.connection.collections;
   for (const key in collections) {
     await collections[key].deleteMany({});
@@ -118,7 +89,7 @@ function createApp() {
 const JWT_SECRET = process.env.JWT_SECRET || 'test-secret-key';
 
 async function createTestUser(overrides = {}) {
-  const suffix = Date.now() + Math.random().toString(36).slice(2, 6);
+  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const userData = {
     username: overrides.username || `tuser_${suffix}`,
     email: overrides.email || `test_${suffix}@example.com`,

@@ -1,3 +1,5 @@
+const { assertLocalTestMongoUri, connectLocalTestMongo } = require('./localTestMongo.cjs');
+if (require.main === module) assertLocalTestMongoUri(process.env.MONGO_URI);
 // ============================================================
 // BOLHA - REDE SOCIAL EFÊMERA
 // Arquivo: scripts/migrateBubbleSchema.js
@@ -6,9 +8,6 @@
 // Uso: node scripts/migrateBubbleSchema.js
 // ============================================================
 
-const path = require('path');
-const dotenv = require('dotenv');
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
 const logger = require('../src/utils/logger');
@@ -41,9 +40,10 @@ const BubbleMigration = mongoose.model('BubbleMigration', bubbleMigrationSchema)
 const MIGRATION_BATCH_SIZE = 500;
 
 const migrateBubbles = async () => {
+  assertLocalTestMongoUri(process.env.MONGO_URI);
   try {
     logger.info('Conectando ao MongoDB...');
-    await mongoose.connect(process.env.MONGO_URI);
+    await connectLocalTestMongo(mongoose, process.env.MONGO_URI);
     logger.info('Conexao estabelecida. Iniciando migracao...');
 
     let totalProcessed = 0;

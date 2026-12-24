@@ -8,6 +8,7 @@
 const Bubble = require('../models/Bubble');
 const Wallet = require('../models/Wallet');
 const logger = require('../utils/logger');
+const { confirmedLifetimeGain } = require('../utils/lifetimeGain');
 const {
   MAX_REMAINING_LIFETIME_MS,
   withActiveCycle,
@@ -157,6 +158,7 @@ const injectOxygen = async ({
   deductFromWallet = false,
   applyVipMultiplier = false,
   addToSoprosArray = false,
+  reportLifetimeGain = false,
 } = {}) => {
   let amount = customAmount || OXYGEN.INJECTION[source.toUpperCase()] || 0;
   if (amount <= 0) {
@@ -243,7 +245,9 @@ const injectOxygen = async ({
     const oxygenAfterInjectionExpression = {
       $min: [
         maxOxygenExpression,
-        { $add: [remainingOxygenFromExpiryExpression, amount] },
+        { $add: [remainingOxygenFromExpiryExpression, source === 'sopro' && customAmount === null
+          ? { $multiply: [maxOxygenExpression, amount / OXYGEN.MAX_DEFAULT] }
+          : amount] },
       ],
     };
     const injection = {
@@ -303,7 +307,9 @@ const injectOxygen = async ({
           oxygenInjections: {
             $concatArrays: [
               { $ifNull: ['$oxygenInjections', []] },
-              { $literal: [injection] },
+              source === 'sopro' && customAmount === null
+                ? [{ $mergeObjects: [{ $literal: injection }, { amount: { $multiply: [maxOxygenExpression, amount / OXYGEN.MAX_DEFAULT] } }] }]
+                : { $literal: [injection] },
             ],
           },
           ...(addToSoprosArray && {
@@ -321,7 +327,7 @@ const injectOxygen = async ({
     const updatedBubble = await Bubble.findOneAndUpdate(
       matchFilter,
       updatePipeline,
-      { returnDocument: 'after', updatePipeline: true }
+      { returnDocument: reportLifetimeGain ? 'before' : 'after', updatePipeline: true }
     );
 
     // Se retornou null, a condição $nin falhou → usuário já soprou
@@ -347,6 +353,16 @@ const injectOxygen = async ({
       return null;
     }
     bubbleUpdated = true;
+
+    if (reportLifetimeGain) {
+      const maxOxygen = updatedBubble.maxOxygen || OXYGEN.MAX_DEFAULT;
+      const decayRate = maxOxygen / (MAX_REMAINING_LIFETIME_MS / 3600000);
+      const addedOxygen = source === 'sopro' && customAmount === null
+        ? maxOxygen * amount / OXYGEN.MAX_DEFAULT : amount;
+      const requestedMs = addedOxygen / decayRate * 3600000;
+      const lifetimeAddedMs = confirmedLifetimeGain(updatedBubble.expiresAt, now, requestedMs);
+      return { bubble: await Bubble.findById(bubbleId), lifetimeAddedMs };
+    }
 
     return updatedBubble;
   } catch (error) {

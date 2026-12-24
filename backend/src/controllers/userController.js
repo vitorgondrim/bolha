@@ -50,7 +50,10 @@ exports.getOwnProfile = async (req, res, next) => {
     const badges = calculateBadges(user);
     const hasLeakedBubble = activeBubbles.some(b => b.hasLeaked === true);
     return res.json({
-      user: formatUserResponse(user, hasLeakedBubble),
+      user: {
+        ...formatUserResponse(user, hasLeakedBubble),
+        canChangeUsername: user.authProvider === 'google' && user.usernameChangeUsed !== true,
+      },
       activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user._id),
       badges,
     });
@@ -59,17 +62,83 @@ exports.getOwnProfile = async (req, res, next) => {
 
 exports.updateProfile = async (req, res, next) => {
   try {
-    const validation = validateProfileUpdate(req.body);
+    // Long legacy themes may be kept verbatim, but cannot be introduced or edited.
+    const hasLongThemes = Array.isArray(req.body?.commonThemes) && req.body.commonThemes
+      .some(theme => typeof theme === 'string' && Array.from(theme.trim()).length > 15);
+    const legacyProfile = hasLongThemes
+      ? await User.findById(req.user._id).select('commonThemes').lean()
+      : null;
+    if (hasLongThemes && !legacyProfile) return res.status(404).json({ message: 'Usuário não encontrado.' });
+    const validation = validateProfileUpdate(req.body, { existingThemes: legacyProfile?.commonThemes || [] });
     if (validation.error) return res.status(400).json({ message: validation.error });
+
+    const updateData = { ...validation.data };
+    const requestedUsername = updateData.username;
+    delete updateData.username;
+
+    if (requestedUsername && requestedUsername !== req.user.username) {
+      const user = await User.findOneAndUpdate(
+        {
+          _id: req.user._id,
+          authProvider: 'google',
+          usernameChangeUsed: { $ne: true },
+        },
+        {
+          $set: {
+            ...updateData,
+            username: requestedUsername,
+            usernameChangeUsed: true,
+          },
+        },
+        { returnDocument: 'after', runValidators: true }
+      ).select('-password');
+
+      if (!user) {
+        const exists = await User.exists({ _id: req.user._id });
+        if (!exists) return res.status(404).json({ message: 'Usuário não encontrado.' });
+        return res.status(403).json({ message: 'Esta conta não pode trocar o nome de usuário ou já usou sua troca única.' });
+      }
+
+      return res.json({
+        message: 'Perfil atualizado!',
+        user: {
+          ...formatUserResponse(user),
+          canChangeUsername: false,
+        },
+      });
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      const user = await User.findById(req.user._id).select('-password');
+      if (!user) return res.status(404).json({ message: 'Usuário não encontrado.' });
+      return res.json({
+        message: 'Perfil atualizado!',
+        user: {
+          ...formatUserResponse(user),
+          canChangeUsername: user.authProvider === 'google' && user.usernameChangeUsed !== true,
+        },
+      });
+    }
 
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { $set: validation.data },
+      { $set: updateData },
       { returnDocument: 'after', runValidators: true }
     ).select('-password');
     if (!user) return res.status(404).json({ message: 'Usuário não encontrado.' });
-    return res.json({ message: 'Perfil atualizado!', user: formatUserResponse(user) });
-  } catch (error) { return next(error); }
+    return res.json({
+      message: 'Perfil atualizado!',
+      user: {
+        ...formatUserResponse(user),
+        canChangeUsername: user.authProvider === 'google' && user.usernameChangeUsed !== true,
+      },
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({ message: 'Esse nome de usuário já está em uso.' });
+    }
+    return next(error);
+  }
 };
 
 exports.toggleFollow = async (req, res, next) => {

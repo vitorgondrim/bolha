@@ -16,7 +16,7 @@ const path = require('path');
 const dotenv = require('dotenv');
 
 // Força o carregamento do arquivo .env que está na raiz (um nível acima de src)
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+if (process.env.NODE_ENV !== 'test') dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 // ============================================================
 // [CHECKPOINT 3] — Logger
@@ -55,6 +55,7 @@ const { startVitalityWatcher } = require('./jobs/checkVitality');
 const { joinBubbleRoom, leaveBubbleRoom } = require('./utils/socketBubbleRoom');
 const cron = require('node-cron');
 const { cleanupOrphanFiles } = require('./jobs/cleanupOrphanUploads');
+const { expireDirectMessages } = require('./jobs/expireDirectMessages');
 
 // Importação de Rotas do Ecossistema
 const authRoutes = require('./routes/authRoutes');
@@ -262,9 +263,13 @@ app.use(errorHandler);
 // INICIALIZAÇÃO DO SERVIDOR E ORQUESTRAÇÃO DE BANCO
 // ============================================================
 const PORT = process.env.PORT || 5000;
+// O ambiente local isolado usa apenas loopback. O padrão do servidor permanece igual.
+const LOCAL_TEST_HOST = process.env.NODE_ENV === 'test' && process.env.BOLHA_LOCAL_E2E === '1'
+  ? '127.0.0.1' : undefined;
 let expiryWatchers;
 let reconnectInterval;
 let cleanupCronTask;
+let directMessageCleanupTask;
 let reconnectInProgress = false;
 let shuttingDown = false;
 
@@ -280,6 +285,17 @@ const startBackgroundServices = () => {
       await cleanupOrphanFiles();
     });
     logger.info('[CRON] Agendador de limpeza de uploads configurado (diario, 03:00).');
+  }
+
+  if (!directMessageCleanupTask) {
+    directMessageCleanupTask = cron.schedule('* * * * *', async () => {
+      try {
+        await expireDirectMessages();
+      } catch (error) {
+        logger.warn('Falha ao limpar mensagens diretas expiradas.', { category: 'direct_message_cleanup' });
+      }
+    });
+    logger.info('[CRON] Limpeza de mensagens diretas expiradas configurada (a cada minuto).');
   }
 };
 
@@ -367,7 +383,7 @@ async function connectWithRetry(attempt = 1) {
     process.stdout.write(`[CHECKPOINT] Iniciando servidor na porta ${PORT} em modo degraded (sem DB)...\n`);
     logger.warn(`[SERVER] Iniciando em modo degraded (sem conexao MongoDB) na porta ${PORT}`);
 
-    server.listen(PORT, () => {
+    server.listen(PORT, LOCAL_TEST_HOST, () => {
       process.stdout.write(`[CHECKPOINT] Servidor iniciado em modo degraded na porta ${PORT}.\n`);
       logger.warn(`[SERVER] Bolha online em modo degraded na porta ${PORT} (sem DB)`);
     });
@@ -418,7 +434,7 @@ async function connectWithRetry(attempt = 1) {
   logger.info(`[CHECKPOINT] Iniciando servidor HTTP na porta ${PORT}...`);
 
   // Sabe do banco? Agora sim abrimos o servidor para escutar tráfego da rede
-  server.listen(PORT, () => {
+  server.listen(PORT, LOCAL_TEST_HOST, () => {
     // ============================================================
     // [CHECKPOINT 9] — Servidor iniciado com sucesso
     // ============================================================
@@ -456,6 +472,10 @@ const handleGracefulShutdown = (signal) => {
   if (cleanupCronTask) {
     cleanupCronTask.stop();
     cleanupCronTask = undefined;
+  }
+  if (directMessageCleanupTask) {
+    directMessageCleanupTask.stop();
+    directMessageCleanupTask = undefined;
   }
   
   // Limpa os processos cíclicos em background do monitor para liberar memória

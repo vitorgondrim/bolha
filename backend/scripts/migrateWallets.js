@@ -1,3 +1,5 @@
+const { assertLocalTestMongoUri, connectLocalTestMongo } = require('./localTestMongo.cjs');
+if (require.main === module) assertLocalTestMongoUri(process.env.MONGO_URI);
 // ============================================================
 // BOLHA - REDE SOCIAL EFÊMERA
 // Arquivo: scripts/migrateWallets.js
@@ -6,9 +8,6 @@
 // Uso: node scripts/migrateWallets.js
 // ============================================================
 
-const path = require('path');
-const dotenv = require('dotenv');
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
 const logger = require('../src/utils/logger');
@@ -20,9 +19,10 @@ const Wallet = require('../src/models/Wallet');
 const MIGRATION_BATCH_SIZE = 200;
 
 const migrateWallets = async () => {
+  assertLocalTestMongoUri(process.env.MONGO_URI);
   try {
     logger.info('Conectando ao MongoDB...');
-    await mongoose.connect(process.env.MONGO_URI);
+    await connectLocalTestMongo(mongoose, process.env.MONGO_URI);
     logger.info('Conexao estabelecida. Iniciando migracao de wallets...');
 
     let totalUsers = 0;

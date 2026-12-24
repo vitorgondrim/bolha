@@ -1,0 +1,31 @@
+BOLHA — desenvolvimento local isolado
+
+Requisitos
+- Node e dependências do projeto instalados.
+- mongod 7.0.24 local. O launcher procura o binário no cache do usuário e
+  em backend/node_modules/.cache/mongodb-memory-server. Para outro local,
+  defina MONGOD_PATH no terminal. Nenhum download ou serviço Windows é criado.
+
+Na raiz do projeto, em PowerShell
+  node backend/scripts/runLocalDevelopment.cjs --seed
+Abra http://127.0.0.1:5291/feed
+
+O parâmetro --seed cria apenas exemplos fictícios ausentes no banco local.
+Login de exemplo: demo_mar@example.com ou demo_cine@example.com
+Senha fictícia de ambos: BolhaTeste123!
+Sem --seed, o ambiente inicia sem criar exemplos.
+
+O MongoDB usa 127.0.0.1:27018 e o banco bolha_dev_test. Os arquivos ficam em
+backend/.cache/bolha-local/mongodb (ignorado pelo Git). A API usa 5290 e o
+Vite usa 5291. As portas devem estar livres. Ctrl+C encerra os processos
+iniciados pelo launcher e preserva os arquivos do banco.
+
+O launcher usa NODE_ENV=test para não carregar backend/.env e fornece
+credenciais locais aleatórias de sessão. Google, pagamentos e armazenamento
+externo não são configurados nesse ambiente. Sessões terminam ao reiniciar.
+O banco local não tem autenticação e só escuta no loopback. Não exponha as
+portas à rede. Use somente dados fictícios.
+
+Para voltar ao ambiente habitual, encerre este launcher e use os comandos
+normais do projeto. A configuração .env habitual permanece intacta. Não há
+sincronização com Atlas. O launcher recusa iniciar se as portas estiverem em uso.

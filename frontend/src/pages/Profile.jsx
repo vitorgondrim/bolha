@@ -11,16 +11,20 @@
 //   - Modal de edição de perfil e capa
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState, useRef, useId } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { IS_LEAN_MODE } from '../config/experienceMode';
+import { isFeatureAvailable } from '../config/temporaryFeatures';
 import useAuth from '../hooks/useAuth';
 import useToast from '../hooks/useToast';
 import BubbleHUD from '../components/BubbleHUD';
 import HierarchyIndicator from '../components/HierarchyIndicator';
 import VerifiedBadge from '../components/VerifiedBadge';
 import api from '../services/api';
-import { Pencil, Wind, Droplets, TrendingUp, Medal } from 'lucide-react';
-import { PROFILE_THEME_OPTIONS, getCommonProfileThemeKeys, normalizeProfileTheme } from '../utils/bubbleCategories';
+import { Pencil, Wind, Droplets, TrendingUp, Medal, Users, UserRoundCheck, Heart, MessageCircle } from 'lucide-react';
+import { getCommonProfileThemeKeys, normalizeProfileTheme } from '../utils/bubbleCategories';
+import { PROFILE_THEME_MAX_LENGTH, profileThemeLength, SHORT_PROFILE_THEME_OPTIONS } from '../utils/profileThemes';
+import '../styles/profile-sphere.css';
 
 const TABS = [
   { id: 'soprando', name: 'Ativas' },
@@ -43,9 +47,24 @@ const BADGE_GRADIENTS = {
   Neon: 'from-lime-400 to-cyan-400',
 };
 
+function ProfileBubbleIcon() {
+  const gradient = useId();
+  return <svg className="profile-sphere__stat-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+    <defs><radialGradient id={gradient} cx="30%" cy="20%" r="85%">
+      <stop offset="0%" stopColor="#d4f9e9" stopOpacity=".42" />
+      <stop offset="48%" stopColor="#83c4ac" stopOpacity=".12" />
+      <stop offset="100%" stopColor="#285a4b" stopOpacity=".25" />
+    </radialGradient></defs>
+    <circle cx="12" cy="12" r="9.5" fill={`url(#${gradient})`} stroke="#b1dfcb" strokeOpacity=".8" strokeWidth="1.2" />
+    <path d="M5.8 10a6.8 6.8 0 0 1 6-4.8" fill="none" stroke="#e0fff1" strokeOpacity=".75" strokeWidth="1.3" strokeLinecap="round" />
+  </svg>;
+}
+
 export default function Profile() {
   const { username } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const openBubble = (bubbleId) => navigate(`/bubble/${bubbleId}`, { state: { backgroundLocation: location } });
   const { user: currentUser, refreshUser } = useAuth();
   const toast = useToast();
 
@@ -57,12 +76,15 @@ export default function Profile() {
   const [editProfileModal, setEditProfileModal] = useState(false);
   const [editCoverModal, setEditCoverModal] = useState(false);
   const [bioText, setBioText] = useState('');
+  const [usernameText, setUsernameText] = useState('');
   const [commonThemes, setCommonThemes] = useState([]);
   const [customThemeInput, setCustomThemeInput] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [coverUrlInput, setCoverUrlInput] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
+  const mobileBadgesRef = useRef(null);
+  const desktopThemesRef = useRef(null);
   const coverInputRef = useRef(null);
   const [profileBubbles, setProfileBubbles] = useState([]);
   const [expiredBubbleCount, setExpiredBubbleCount] = useState(null);
@@ -73,6 +95,7 @@ export default function Profile() {
   const profileTopRef = useRef(null);
 
   const isMyProfile = !username || username === currentUser?.username;
+  const canChangeUsername = isMyProfile && profileData?.user?.canChangeUsername === true;
   const isProfileVerified = (profileData?.user?.verificationTypes || []).length > 0;
   const hasPaidVerification = (profileData?.user?.verificationTypes || []).includes('purchased');
   const animatedImageNote = isProfileVerified
@@ -100,6 +123,7 @@ export default function Profile() {
         const res = await api.get(url);
         setProfileData(res.data);
         setBioText(res.data.user?.bio || '');
+        setUsernameText(res.data.user?.username || '');
         setCommonThemes(Array.isArray(res.data.user?.commonThemes) ? res.data.user.commonThemes : []);
         setIsFollowing(res.data.user?.isFollowing || false);
         // 🔥 Scroll suave para o topo da página
@@ -194,15 +218,26 @@ export default function Profile() {
       toast.error('Escolha nenhum tema ou selecione 3 ou 4 temas.');
       return;
     }
+    const nextUsername = usernameText.trim().toLowerCase();
+    const changingUsername = canChangeUsername && nextUsername !== profileData?.user?.username;
+    if (changingUsername && !window.confirm('Você só pode trocar seu @nick uma vez. Deseja continuar?')) {
+      return;
+    }
     setSavingProfile(true);
     try {
-      const res = await api.patch('/users/update', { bio: bioText, commonThemes });
+      const changes = { bio: bioText };
+      if (JSON.stringify(commonThemes) !== JSON.stringify(profileThemes)) changes.commonThemes = commonThemes;
+      if (changingUsername) changes.username = nextUsername;
+      const res = await api.patch('/users/update', changes);
       const savedThemes = Array.isArray(res.data.user?.commonThemes) ? res.data.user.commonThemes : commonThemes;
-      setProfileData((prev) => ({ ...prev, user: { ...prev.user, bio: bioText, commonThemes: savedThemes } }));
+      const savedUsername = res.data.user?.username || profileData?.user?.username;
+      setUsernameText(savedUsername);
+      setProfileData((prev) => ({ ...prev, user: { ...prev.user, username: savedUsername, canChangeUsername: res.data.user?.canChangeUsername === true, bio: bioText, commonThemes: savedThemes } }));
       setEditProfileModal(false);
-      const updatedUser = { ...currentUser, bio: bioText, commonThemes: savedThemes };
+      const updatedUser = { ...currentUser, username: savedUsername, canChangeUsername: res.data.user?.canChangeUsername === true, bio: bioText, commonThemes: savedThemes };
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       if (refreshUser) await refreshUser();
+      if (changingUsername && username) navigate(`/profile/${savedUsername}`, { replace: true });
     } catch (error) {
       toast.error(error.response?.data?.message || 'Erro ao atualizar perfil');
     } finally {
@@ -226,8 +261,8 @@ export default function Profile() {
 
   const addCustomTheme = () => {
     const theme = customThemeInput.trim().replace(/\s+/g, ' ');
-    if (theme.length < 2 || theme.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N}\s&+.'’-]{1,39}$/u.test(theme)) {
-      toast.error('Digite um tema de 2 a 40 letras ou números.');
+    if (profileThemeLength(theme) < 2 || profileThemeLength(theme) > PROFILE_THEME_MAX_LENGTH || !/^[\p{L}\p{N}][\p{L}\p{N}\s&+.'’-]+$/u.test(theme) || !/\p{L}/u.test(theme)) {
+      toast.error('Digite um tema de 2 a 15 caracteres.');
       return;
     }
     if (commonThemes.some((selected) => normalizeProfileTheme(selected) === normalizeProfileTheme(theme))) {
@@ -313,7 +348,7 @@ export default function Profile() {
 
   if (!profileData) {
     return (
-      <BubbleHUD>
+      <BubbleHUD mapNavigation>
         <div className="flex items-center justify-center h-screen text-[#a78bfa] animate-pulse">🫧 Carregando...</div>
       </BubbleHUD>
     );
@@ -323,10 +358,86 @@ export default function Profile() {
   const visibleBadges = (badges || []).filter((badge) => badge.tier !== 'Bloqueado');
   const coverImage = user?.coverUrl || null;
   const avatarImage = user?.avatarUrl || null;
+  const displayName = typeof user?.displayName === 'string' && user.displayName.trim() ? user.displayName.trim() : user.username;
+  const shortDesktopThemes = profileThemes.filter(theme => profileThemeLength(theme) <= PROFILE_THEME_MAX_LENGTH).slice(0, 3);
+  const hasMoreDesktopThemes = profileThemes.length > shortDesktopThemes.length;
 
     return (
-    <BubbleHUD>
+    <BubbleHUD mapNavigation>
       <div ref={profileTopRef} className="profile-page mx-auto w-full max-w-5xl pb-32 space-y-6">
+        <section className="profile-sphere" aria-label="Perfil">
+          <div className="profile-sphere__film" aria-hidden="true">
+            {coverImage && <img src={coverImage} alt="" className="profile-sphere__cover" />}
+          </div>
+          <div className="profile-sphere__identity">
+            <div className="profile-sphere__avatar">
+              {avatarImage ? <img src={avatarImage} alt={user.username} /> : <span>{(user.username?.charAt(0) || '?').toUpperCase()}</span>}
+            </div>
+            <div className="profile-sphere__names">
+              <span className="profile-sphere__display-name">{displayName}</span>
+              <h1>@{user.username} <VerifiedBadge verificationTypes={user.verificationTypes} compact /></h1>
+            </div>
+          </div>
+          <div className="profile-sphere__details">
+            {user.bio && <p className="profile-sphere__bio">{user.bio}</p>}
+            <div className="profile-sphere__received" aria-label="Interações recebidas">
+              {[[Heart, 'Curtidas recebidas'], [Wind, 'Sopros recebidos'], [MessageCircle, 'Comentários recebidos']].map(([Icon, label]) => {
+                const description = `${label}: contagem histórica será disponibilizada depois`;
+                return <span key={label} role="img" aria-label={description} title={description}><Icon size={17} aria-hidden="true" /><span aria-hidden="true">—</span></span>;
+              })}
+            </div>
+            <div className="profile-sphere__cluster">
+            <div className="profile-sphere__interests">
+            <span className="profile-sphere__mobile-label">Temas</span>
+            {profileThemes.length > 0 && <div className="profile-sphere__themes" aria-label="Temas escolhidos">
+              {profileThemes.map((theme, index) => <span key={`${normalizeProfileTheme(theme)}-${index}`} title={theme}>
+                <span className="profile-sphere__theme-name" aria-label={theme}>{theme}</span>{commonThemeKeys.has(normalizeProfileTheme(theme)) && <small> · Em comum</small>}
+              </span>)}
+            </div>}
+            {!profileThemes.length && <span className="profile-sphere__mobile-label">Nenhum tema</span>}
+            <div className="profile-sphere__desktop-themes" aria-label="Temas escolhidos">
+              {shortDesktopThemes.map((theme, index) => <span key={`${theme}-${index}`}>{theme}</span>)}
+              {hasMoreDesktopThemes && <button type="button" onClick={() => desktopThemesRef.current?.showModal()}>Ver todos ({profileThemes.length})</button>}
+              <dialog ref={desktopThemesRef} aria-label="Todos os temas">
+                <h2>Temas de interesse</h2><ul>{profileThemes.map((theme, index) => <li key={`${theme}-${index}`}>{theme}</li>)}</ul>
+                <button type="button" onClick={() => desktopThemesRef.current?.close()}>Fechar</button>
+              </dialog>
+            </div>
+            <p className="profile-sphere__mobile-since">Membro desde {new Date(user.createdAt).toLocaleDateString('pt-BR')}</p>
+            </div>
+            <div className="profile-sphere__stats">
+              {[[ 'Seguidores', user.followerCount || 0, Users ], [ 'Seguindo', user.followingCount || 0, UserRoundCheck ], [ 'Bolhas', user.bubblesCreated || 0, ProfileBubbleIcon ]].map(([label, count, Icon]) =>
+                <div key={label}><Icon className="profile-sphere__stat-icon" size={15} aria-hidden="true" /><strong>{count}</strong><span>{label}</span></div>)}
+            </div>
+            <p className="profile-sphere__since">Membro desde {new Date(user.createdAt).toLocaleDateString('pt-BR')}</p>
+            <div className="profile-sphere__actions">
+              {isMyProfile ? <button type="button" onClick={() => {
+                setBioText(user.bio || ''); setCommonThemes(profileThemes); setCustomThemeInput(''); setEditProfileModal(true);
+              }}><Pencil size={15} aria-hidden="true" /> Editar perfil</button> : <>
+                <button type="button" onClick={handleFollowToggle} disabled={followUpdating}>{followUpdating ? 'Atualizando...' : isFollowing ? 'Seguindo' : 'Seguir'}</button>
+                <button type="button" onClick={handleBlockToggle} disabled={blockUpdating}>{blockUpdating ? 'Atualizando...' : user.isBlocked ? 'Mostrar no feed' : 'Ocultar do feed'}</button>
+              </>}
+            </div>
+            {visibleBadges.length > 0 && <div className="profile-sphere__badges" aria-label="Conquistas">
+              <span className="profile-sphere__badges-label"><Medal size={15} aria-hidden="true" /> Conquistas</span>
+              <div>{visibleBadges.map(badge => <span key={badge.id} title={`${badge.name} (${badge.tier})`}>
+                {BADGE_ICONS[badge.id] || '🏅'} {badge.name} · {badge.tier}
+              </span>)}</div>
+            </div>}
+            {visibleBadges.length > 0 && <div className="profile-sphere__mobile-badges">
+              <button className="profile-sphere__badges-trigger" type="button" onClick={() => mobileBadgesRef.current?.showModal()}><Medal size={20} aria-hidden="true" /> Conquistas <small>{visibleBadges.length}</small></button>
+              <div className="profile-sphere__badge-symbols">
+                {visibleBadges.map(badge => <span key={badge.id} role="img" tabIndex={0} title={`${badge.name} · ${badge.tier}`} data-label={`${badge.name} · ${badge.tier}`} aria-label={`${badge.name} · ${badge.tier}`}>{BADGE_ICONS[badge.id] || '🏅'}</span>)}
+              </div>
+              <dialog ref={mobileBadgesRef} aria-label="Conquistas">
+                <h2>Conquistas</h2>
+                <ul>{visibleBadges.map(badge => <li key={badge.id}>{BADGE_ICONS[badge.id] || '🏅'} {badge.name} · {badge.tier}</li>)}</ul>
+                <button type="button" onClick={() => mobileBadgesRef.current?.close()}>Fechar</button>
+              </dialog>
+            </div>}
+            </div>
+          </div>
+        </section>
         {/* CARD DO PERFIL */}
         <section className="profile-hero overflow-hidden rounded-3xl border border-[#314138] bg-[#151e19]">
           <div
@@ -403,13 +514,15 @@ export default function Profile() {
                     >
                       <Pencil size={14} aria-hidden="true" /> Editar perfil
                     </button>
-                    <button
+                    {!IS_LEAN_MODE && <button
                       type="button"
-                      onClick={() => navigate('/wallet?section=verification')}
+                      disabled={!isFeatureAvailable('wallet')}
+                      title={!isFeatureAvailable('wallet') ? 'Indisponível por enquanto' : undefined}
+                      onClick={() => { if (isFeatureAvailable('wallet')) navigate('/wallet?section=verification'); }}
                       className="min-h-10 rounded-full border border-[#43564a] px-4 text-sm font-medium text-[#a9c4b0] transition hover:bg-[#202c25]"
                     >
                       Verificação e selos
-                    </button>
+                    </button>}
                   </>
                 ) : (
                   <>
@@ -478,7 +591,7 @@ export default function Profile() {
             activeBubbles.map((bubble) => (
               <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
                 <div
-                  onClick={() => navigate(`/bubble/${bubble._id}`)}
+                  onClick={() => openBubble(bubble._id)}
                   className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group"
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -534,7 +647,7 @@ export default function Profile() {
           ) : (
             popularBubbles.map((bubble, idx) => (
               <HierarchyIndicator key={bubble._id} depthLevel={bubble.depthLevel || 0} isOrphan={bubble.isOrphan} promotedFromChild={bubble.promotedFromChild}>
-                <div onClick={() => navigate(`/bubble/${bubble._id}`)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
+                <div onClick={() => openBubble(bubble._id)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
                       <span className="text-lg">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '⭐'}</span>
@@ -559,7 +672,7 @@ export default function Profile() {
             </div>
           ) : (
             recentBubbles.slice(0, 10).map((bubble, idx) => (
-              <div key={bubble._id} onClick={() => navigate(`/bubble/${bubble._id}`)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
+              <div key={bubble._id} onClick={() => openBubble(bubble._id)} className="rounded-2xl border border-[#314138] bg-[#151e19] p-4 transition-colors hover:border-[#789985]/50 cursor-pointer group">
                 <div className="flex items-center justify-between mb-2">
                   {bubble.title && <h4 className="text-white font-medium text-sm line-clamp-1">{bubble.title}</h4>}
                   <span className="text-[10px] text-[#60a5fa]">#{idx + 1}</span>
@@ -572,7 +685,7 @@ export default function Profile() {
         </div>
         </section>
 
-        <section className="overflow-hidden rounded-2xl border border-[#2e3a33] bg-[#151e19]">
+        <section className="profile-activity overflow-hidden rounded-2xl border border-[#2e3a33] bg-[#151e19]">
           <h2 className="border-b border-[#2e3a33] px-4 py-3 text-xs font-semibold text-[#a3b1a8] sm:px-5">Atividade</h2>
           <div className="grid grid-cols-3 divide-x divide-[#2e3a33]">
             {[
@@ -621,11 +734,13 @@ export default function Profile() {
                 <button onClick={() => fileInputRef.current?.click()} className="w-full py-2 rounded-xl bg-slate-800/80 text-[#60a5fa] text-sm hover:bg-slate-700 transition">Alterar foto</button>
                 <p className="mt-1 text-[10px] text-slate-500">{animatedImageNote}</p>
               </div>
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-slate-400 mb-1">👤 Nome de usuário</label>
-                <input type="text" value={user.username} disabled className="w-full rounded-xl bg-slate-800/50 border border-slate-700 px-4 py-2 text-slate-500 text-sm cursor-not-allowed" />
-                <p className="text-[10px] text-slate-500 mt-1">Nome de usuário não pode ser alterado</p>
-              </div>
+              {canChangeUsername && (
+                <div>
+                  <label htmlFor="profile-username" className="block text-xs uppercase tracking-wider text-slate-400 mb-1">👤 Nome de usuário</label>
+                  <input id="profile-username" type="text" autoComplete="username" value={usernameText} onChange={(event) => setUsernameText(event.target.value)} maxLength={20} className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2 text-white text-sm outline-none focus:border-[#7c3aed]" />
+                  <p className="text-[10px] text-amber-300 mt-1">Você só pode trocar seu @nick uma vez.</p>
+                </div>
+              )}
               <div>
                 <label className="block text-xs uppercase tracking-wider text-slate-400 mb-1">📝 Bio</label>
                 <textarea value={bioText} onChange={(e) => setBioText(e.target.value.slice(0, 150))} maxLength={150} rows={3} placeholder="Conte algo sobre você..." className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2 text-white text-sm placeholder-slate-500 outline-none focus:border-[#7c3aed] resize-none" />
@@ -635,7 +750,7 @@ export default function Profile() {
                 <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-300">Temas em comum</legend>
                 <p className="text-xs leading-5 text-slate-400">Escolha 3 ou 4 temas, ou deixe vazio. As sugestões são categorias do Bolha; você também pode escrever um tema específico.</p>
                 <div className="flex flex-wrap gap-2">
-                  {PROFILE_THEME_OPTIONS.map((theme) => {
+                  {SHORT_PROFILE_THEME_OPTIONS.map((theme) => {
                     const selected = commonThemes.some((item) => normalizeProfileTheme(item) === normalizeProfileTheme(theme));
                     return (
                       <button
@@ -654,16 +769,20 @@ export default function Profile() {
                   <input
                     type="text"
                     value={customThemeInput}
-                    onChange={(event) => setCustomThemeInput(event.target.value)}
+                    onChange={(event) => {
+                      if (profileThemeLength(event.target.value) <= PROFILE_THEME_MAX_LENGTH) setCustomThemeInput(event.target.value);
+                      else toast.error('O tema pode ter até 15 caracteres.');
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
                         addCustomTheme();
                       }
                     }}
-                    maxLength={40}
-                    placeholder="Outro tema, por exemplo Praia"
+                    maxLength={30}
+                    placeholder="Outro tema, por exemplo Habbo"
                     aria-label="Adicionar tema personalizado"
+                    title="Até 15 caracteres"
                     className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-[#7c3aed]"
                   />
                   <button type="button" onClick={addCustomTheme} className="rounded-xl border border-slate-700 px-3 text-sm text-slate-200 hover:bg-slate-800">Adicionar</button>

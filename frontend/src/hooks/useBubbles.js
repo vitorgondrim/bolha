@@ -17,8 +17,8 @@ const BUBBLES_PER_PAGE = 20;
  * @param {number} page - Número da página (1-indexed)
  * @returns {Promise<{bubbles: Array, pagination: Object}>}
  */
-const fetchBubbles = async ({ pageParam = 1 }) => {
-  const res = await api.get(`/bubbles?page=${pageParam}&limit=${BUBBLES_PER_PAGE}`);
+const fetchBubbles = async ({ pageParam = 1 }, publicView) => {
+  const res = await api.get(`/bubbles?page=${pageParam}&limit=${BUBBLES_PER_PAGE}`, { skipAuthRedirect: publicView });
   return res.data;
 };
 
@@ -39,7 +39,7 @@ const fetchBubbles = async ({ pageParam = 1 }) => {
  *   - isFetchingNextPage: true durante carregamento de próxima página
  *   - ref: ref para o elemento sentinel (último item + 1)
  */
-export function useBubbles({ autoLoad = true } = {}) {
+export function useBubbles({ autoLoad = true, publicView = false, viewerId = null } = {}) {
   const queryClient = useQueryClient();
   const { ref, inView } = useInView({
     threshold: 0.1,
@@ -56,8 +56,8 @@ export function useBubbles({ autoLoad = true } = {}) {
     isFetchingNextPage,
     refetch,
   } = useInfiniteQuery({
-    queryKey: ['bubbles'],
-    queryFn: fetchBubbles,
+    queryKey: ['bubbles', publicView ? 'public' : 'member', publicView ? null : viewerId],
+    queryFn: (context) => fetchBubbles(context, publicView),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => {
       if (!lastPage?.pagination?.hasMore) return undefined;

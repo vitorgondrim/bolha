@@ -12,6 +12,11 @@ const directMessageConversationSchema = new mongoose.Schema({
   },
   participantKey: { type: String, required: true, unique: true },
   lastMessageAt: { type: Date, default: null },
+  lastMessageSender: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  readStates: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    readAt: { type: Date, default: null },
+  }],
 }, { timestamps: true });
 
 directMessageConversationSchema.index({ participants: 1, lastMessageAt: -1 });

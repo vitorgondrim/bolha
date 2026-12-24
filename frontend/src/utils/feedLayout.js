@@ -150,6 +150,8 @@ export const selectFeedBubbles = (bubbles = [], limit = DEFAULT_VISIBLE_LIMIT) =
       add(rankedChildren.get(getBubbleId(root))?.[childIndex])
     )));
   }
+  // Keep deeper replies and remaining conversations reachable via "Mostrar mais".
+  all.forEach(add);
 
   return selected;
 };
@@ -173,7 +175,8 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
   const fieldWidth = bounds.right - bounds.left;
   const fieldHeight = bounds.bottom - bounds.top;
   const areaLimit = Math.sqrt((fieldWidth * fieldHeight) / bubbles.length) * 1.22;
-  const maxDiameter = Math.max(60, Math.min(184, width * 0.25, height * 0.19, areaLimit));
+  const densityScale = options.densityScale ?? 1;
+  const maxDiameter = Math.max(60, Math.min(184, width * 0.25, height * 0.19, areaLimit)) * densityScale;
   const minDiameter = Math.min(maxDiameter, Math.max(54, maxDiameter * 0.70));
   const maxActivity = Math.max(1, ...bubbles.map(getBubbleActivity));
 
@@ -222,7 +225,7 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
     const category = classifyBubbleCategory(bubble);
     const activity = getBubbleActivity(bubble);
     const normalized = Math.sqrt(activity / maxActivity);
-    const diameter = minDiameter + (maxDiameter - minDiameter) * (0.72 + normalized * 0.28);
+    const diameter = minDiameter + (maxDiameter - minDiameter) * (0.25 + normalized * 0.75);
     const radius = diameter / 2;
     const parentId = getParentId(bubble);
     const parent = placedById.get(parentId);
@@ -287,7 +290,65 @@ export const layoutFeedBubbles = (bubbles = [], viewport = {}, options = {}) => 
     }
   });
 
+  // Retry only crowded maps. Keep the same deterministic topic placement and
+  // reserve room for conversations that otherwise could not be positioned.
+  if (placed.length < bubbles.length && densityScale > 0.6) {
+    const retry = layoutFeedBubbles(bubbles, viewport, {
+      ...options,
+      densityScale: Math.max(0.6, densityScale - 0.2),
+    });
+    if (retry.length > placed.length) return retry;
+  }
   return placed;
 };
 
 export { DEFAULT_VISIBLE_LIMIT };
+
+// Move somente a câmera. As coordenadas e os tamanhos das bolhas permanecem iguais.
+export const getMobileMapCamera = (nodes, world, viewport) => {
+  if (!nodes.length) return { x: 0, y: 0 };
+  const { width, height } = viewport;
+  const originX = (world.width - width) / 2;
+  const originY = (world.height - height) / 2;
+  const top = height <= 500 ? 64 : 96;
+  const bottom = height - (height <= 500 ? 108 : 144);
+  if (bottom <= top) return { x: 0, y: 0 };
+  const maxX = Math.min(width * 0.18, Math.max(0, originX));
+  const maxY = Math.min(height * 0.2, Math.max(0, originY));
+  const controls = [
+    { left: 0, right: width, top: 0, bottom: top },
+    { left: 0, right: width, top: height - 64, bottom: height },
+    { left: Math.max(0, width - 232), right: width, top: height - 120, bottom: height - 62 },
+    { left: width / 2 - 95, right: width / 2 + 95, top: height - 170, bottom: height - 130 },
+  ];
+  const overlaps = (x, y, radius, rect) => {
+    const nearestX = Math.max(rect.left, Math.min(x, rect.right));
+    const nearestY = Math.max(rect.top, Math.min(y, rect.bottom));
+    return Math.hypot(x - nearestX, y - nearestY) < radius;
+  };
+  const score = (panX, panY) => {
+    let total = 0;
+    nodes.forEach((node, index) => {
+      const x = node.x - originX + panX;
+      const y = node.y - originY + panY;
+      const r = node.radius;
+      const fits = x - r >= 8 && x + r <= width - 8 && y - r >= top && y + r <= bottom;
+      const intersects = x + r > 0 && x - r < width && y + r > top && y - r < bottom;
+      total += fits ? (index === 0 ? 12 : 4) : intersects ? -1 : 0;
+      if (controls.some((rect) => overlaps(x, y, r, rect))) total -= 18;
+    });
+    return total - Math.hypot(panX, panY) / Math.max(width, height);
+  };
+  let best = { x: 0, y: 0 };
+  let bestScore = score(0, 0);
+  for (let x = -Math.floor(maxX / 8) * 8; x <= maxX; x += 8) {
+    for (let y = -Math.floor(maxY / 8) * 8; y <= maxY; y += 8) {
+      const current = score(x, y);
+      if (current > bestScore) {
+        best = { x, y };
+        bestScore = current;
+      }
+    }
+  }
+  return best;
+};

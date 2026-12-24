@@ -94,6 +94,7 @@ jobs:
         working-directory: ./frontend
         run: |
           npm run lint
+          npm test
           npm run build
 
   # ============================================================

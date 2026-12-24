@@ -120,6 +120,12 @@ const limits = {
     message: 'Você enviou mensagens rápido demais. Aguarde um pouco.',
   }),
 
+  directMessageSearch: createUserRateLimiter({
+    windowMs: 60 * 1000,
+    max: 120,
+    message: 'Muitas atualizações de mensagens. Aguarde um pouco.',
+  }),
+
   directMessageReport: createUserRateLimiter({
     windowMs: 60 * 60 * 1000,
     max: 10,
@@ -139,7 +145,11 @@ const limits = {
       collectionName: 'auth_rate_limits',
       expireTimeMs: 15 * 60 * 1000,
     }),
-    keyGenerator: (req) => req.body.email?.trim().toLowerCase() || req.ip, // Trava no email digitado! Ataque direcionado cai aqui.
+    keyGenerator: (req) => {
+      const identifier = req.body.email?.trim().toLowerCase();
+      const normalizedIdentifier = identifier?.includes('@') ? identifier : identifier?.replace(/^@/, '');
+      return normalizedIdentifier || req.ip;
+    }, // Mantém o mesmo limite para login por e-mail, @usuário ou usuário sem @.
     validate: { xForwardedForHeader: true },
   })
 };

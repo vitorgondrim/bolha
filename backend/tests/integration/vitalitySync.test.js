@@ -10,9 +10,6 @@
 //   5. Job de morte decide com base em oxygenLevel (não expiresAt).
 // ============================================================
 
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
 const mongoose = require('mongoose');
 const {
   startMemoryServer,
@@ -32,19 +29,17 @@ const {
 
 // ============================================================
 describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
-  let mongoServer;
   let user, token;
 
   beforeAll(async () => {
-    mongoServer = await startMemoryServer();
+    await startMemoryServer();
     const { user: u, token: t } = await createTestUser({ username: 'vitality_user' });
     user = u;
     token = t;
   });
 
   afterAll(async () => {
-    await mongoose.disconnect();
-    if (mongoServer) await mongoServer.stop();
+    await stopMemoryServer();
   });
 
   afterEach(async () => {
@@ -52,7 +47,7 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
   });
 
   // ------------------------------------------------------------------
-  it('calculateVitality sincroniza expiresAt com oxygenLevel', async () => {
+  it('calculateVitality respeita a expiração mesmo com oxigênio antigo', async () => {
     const ELAPSED_HOURS = 1;
     const bubble = await Bubble.create({
       title: 'Vitality test',
@@ -68,14 +63,8 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
 
     const updated = await calculateVitality(bubble, false);
 
-    // Novo oxygenLevel após decaimento de 1 hora
-    const decayAmount = ELAPSED_HOURS * OXYGEN.DECAY_RATE_DEFAULT;
-    const newOxygen = 50 - decayAmount;
-    const expectedMs = (newOxygen / OXYGEN.DECAY_RATE_DEFAULT) * 60 * 60 * 1000;
-    const expectedExpiresAt = new Date(Date.now() + expectedMs);
-    const diff = Math.abs(updated.expiresAt.getTime() - expectedExpiresAt.getTime());
-    expect(diff).toBeLessThan(2000);
-    expect(updated.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(updated.expiresAt.getTime()).toBe(bubble.expiresAt.getTime());
+    expect(updated.oxygenLevel).toBe(0);
   });
 
   it('syncExpiresAtFromOxygen define expiresAt no passado quando oxygenLevel = 0', async () => {
@@ -138,7 +127,7 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
         maxOxygen: 100,
         oxygenDecayRate: OXYGEN.DECAY_RATE_DEFAULT,
         lastOxygenDecayCheck: new Date(),
-        expiresAt: new Date(),
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
         hasLeaked: false,
       });
     });

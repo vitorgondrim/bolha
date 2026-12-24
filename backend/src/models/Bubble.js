@@ -12,6 +12,8 @@ const mongoose = require('mongoose');
 // SUB-SCHEMA: COMENTÁRIO (Injetado)
 // ============================================================
 const commentSchema = new mongoose.Schema({
+  // Ausente nos comentários antigos, que continuam sendo comentários de raiz.
+  parentCommentId: { type: mongoose.Schema.Types.ObjectId, default: null },
   author: { 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User', 

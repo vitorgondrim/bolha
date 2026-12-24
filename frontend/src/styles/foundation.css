@@ -1,0 +1,690 @@
+/* ============================================================
+   TEMA PERSONALIZADO - Grafite, azul-petróleo e cinza
+   ============================================================ */
+@theme {
+  --color-neon-cyan: #83aeb2;
+  --color-neon-lime: #a8b79d;
+  --color-neon-pink: #bd8790;
+  --color-neon-purple: #8998aa;
+  --color-deep-purple: #526e85;
+  --color-electric-blue: #5e8294;
+  --color-bubble-bg: #0d141b;
+  --color-bubble-card: #141d26;
+  --color-bubble-border: #293743;
+  --color-surface-overlay: rgba(120, 157, 164, 0.06);
+  --color-cyan-300: #a7c7ca;
+  --color-cyan-400: #83aeb2;
+  --color-cyan-500: #5e858b;
+  --color-cyan-600: #496d74;
+  --color-sky-400: #91b2bd;
+  --color-sky-500: #6f929e;
+  --color-blue-400: #8da6ba;
+  --color-blue-500: #6f899e;
+  --color-blue-600: #536e84;
+  --color-purple-300: #bdc3cf;
+  --color-purple-400: #9da9b8;
+  --color-purple-500: #7f8fa2;
+  --color-purple-600: #61758b;
+  --color-violet-400: #a5a9bd;
+  --color-violet-500: #858aa0;
+  --color-violet-600: #686e84;
+  --color-lime-300: #d0d7c3;
+  --color-lime-400: #b7c3a6;
+  --color-lime-500: #94a180;
+  --color-slate-50: #f3f6f7;
+  --color-slate-100: #e7edef;
+  --color-slate-200: #d4dee3;
+  --color-slate-300: #b9c6cd;
+  --color-slate-400: #99a9b2;
+  --color-slate-500: #7d8d97;
+  --color-slate-600: #63737d;
+  --color-slate-700: #3e4d57;
+  --color-slate-800: #27343e;
+  --color-slate-900: #17222b;
+  --color-slate-950: #0d141b;
+  --font-display: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+/* ============================================================
+   ESTILOS BASE
+   ============================================================ */
+@layer base {
+  :root { color-scheme: dark; }
+
+  html {
+    font-family: var(--font-display);
+    background: var(--color-bubble-bg);
+    color: #dce4e8;
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    min-height: 100dvh;
+    background: var(--color-bubble-bg);
+    background-attachment: fixed;
+    overflow-x: clip;
+  }
+
+  #root { min-height: 100vh; min-height: 100svh; min-height: 100dvh; }
+
+  ::selection { background: rgba(131, 174, 178, 0.28); color: #fff; }
+  ::placeholder { color: #74838d !important; opacity: 1; }
+}
+
+/* ============================================================
+   GRADIENTES CONSISTENTES (Roxo Profundo → Azul Elétrico)
+   ============================================================ */
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #6f9298;
+  border-radius: 0.75rem;
+  background: #587d83;
+  color: white;
+  font-weight: 650;
+  padding: 0.75rem 1.25rem;
+  transition: background-color 180ms ease, border-color 180ms ease;
+  cursor: pointer;
+}
+
+.btn-primary:hover {
+  border-color: #83aeb2;
+  background: #668b91;
+}
+
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  border: 1px solid #394955;
+  background: #141d26;
+  color: #d0d9df;
+  font-weight: 600;
+  padding: 0.75rem 1.25rem;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
+  cursor: pointer;
+}
+
+.btn-secondary:hover {
+  border-color: #6b8f95;
+  background: #1a2731;
+  color: #e7eef1;
+}
+
+/* ============================================================
+   BOTÕES DE AÇÃO (Like, Sopro, Dislike)
+   ============================================================ */
+
+.btn-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid;
+  transition: all 0.3s ease;
+  cursor: pointer;
+}
+
+.btn-action:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); }
+.btn-action:active { transform: translateY(0); }
+
+.btn-action-like {
+  background: rgba(127, 143, 162, 0.1);
+  border-color: rgba(127, 143, 162, 0.3);
+  color: #aeb9c4;
+}
+
+.btn-action-like:hover {
+  background: rgba(127, 143, 162, 0.17);
+  border-color: rgba(127, 143, 162, 0.48);
+}
+
+.btn-action-sopro {
+  background: rgba(94, 133, 139, 0.12);
+  border-color: rgba(94, 133, 139, 0.32);
+  color: #a1c0c3;
+}
+
+.btn-action-sopro:hover {
+  background: rgba(94, 133, 139, 0.2);
+  border-color: rgba(94, 133, 139, 0.52);
+}
+
+.btn-action-dislike {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.btn-action-dislike:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+/* ============================================================
+   CARDS ORGÂNICOS
+   ============================================================ */
+
+.bubble-card {
+  border-radius: 1.1rem;
+  background: #141d26;
+  border: 1px solid #293743;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bubble-card:hover {
+  border-color: #3a4b57;
+  background: #17212b;
+}
+
+.bubble-card-root {
+  border: 1px solid rgba(111, 146, 152, 0.55);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+.bubble-card-root:hover {
+  border-color: rgba(131, 174, 178, 0.75);
+}
+
+.bubble-card-neon {
+  border-radius: 1.1rem;
+  background: #141d26;
+  border: 1px solid #344650;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bubble-card-leaked {
+  border-radius: 1.1rem;
+  background: #141d26;
+  border: 1px solid rgba(150, 169, 135, 0.42);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bubble-card-child {
+  border-radius: 1.1rem;
+  background: #111922;
+  border: 1px solid #26333e;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  transition: border-color 180ms ease, background-color 180ms ease;
+  opacity: 0.85;
+}
+
+.bubble-card-child:hover {
+  border-color: #3a4b57;
+  opacity: 0.95;
+}
+
+/* ============================================================
+   INPUTS ORGÂNICOS
+   ============================================================ */
+
+.input-bubble {
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid #354550;
+  background: #0e161e;
+  padding: 0.8rem 0.9rem;
+  font-size: 0.875rem;
+  color: #edf2f5;
+  outline: none;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.input-bubble:focus {
+  border-color: #6f9298;
+  box-shadow: 0 0 0 3px rgba(111, 146, 152, 0.16);
+}
+
+/* ============================================================
+   TEXTOS GRADIENTE
+   ============================================================ */
+
+.text-gradient {
+  color: #a8c0c2;
+}
+
+.text-gradient-cyan {
+  color: #a8c0c2;
+}
+
+/* ============================================================
+   BADGES
+   ============================================================ */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.badge-purple {
+  background: rgba(127, 143, 162, 0.12);
+  color: #b5c0ca;
+  border: 1px solid rgba(127, 143, 162, 0.25);
+}
+
+.badge-blue {
+  background: rgba(111, 137, 158, 0.14);
+  color: #b0c1ce;
+  border: 1px solid rgba(111, 137, 158, 0.28);
+}
+
+.badge-cyan {
+  background: rgba(94, 133, 139, 0.14);
+  color: #a8c5c7;
+  border: 1px solid rgba(94, 133, 139, 0.3);
+}
+
+.badge-lime {
+  background: rgba(148, 161, 128, 0.14);
+  color: #c0c9b0;
+  border: 1px solid rgba(148, 161, 128, 0.3);
+}
+
+.badge-rose {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.3);
+}
+
+/* ============================================================
+   TÍTULOS
+   ============================================================ */
+
+.section-title {
+  color: #edf2f5;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.section-subtitle {
+  color: #64748b;
+  font-size: 0.875rem;
+}
+
+/* ============================================================
+   DIVISORES E GLOWS
+   ============================================================ */
+
+.divider-neon {
+  height: .55rem;
+  background: #2a3741;
+}
+
+.glow-purple {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.glow-blue {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.glow-cyan {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.glow-lime {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+/* ============================================================
+   ANIMAÇÕES
+   ============================================================ */
+
+@keyframes bubble-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+
+.animate-bubble-pulse {
+  animation: bubble-pulse 3s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.animate-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent);
+  animation: shimmer 2s infinite;
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0.3; }
+  33% { transform: translateY(-20px) translateX(15px); opacity: 0.6; }
+  66% { transform: translateY(10px) translateX(-10px); opacity: 0.2; }
+}
+
+@keyframes float-medium {
+  0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0.2; }
+  50% { transform: translateY(-30px) translateX(-20px); opacity: 0.5; }
+}
+
+@keyframes float-fast {
+  0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0.4; }
+  25% { transform: translateY(-15px) translateX(25px); opacity: 0.1; }
+  75% { transform: translateY(20px) translateX(-15px); opacity: 0.6; }
+}
+
+.animate-float-slow { animation: float-slow 8s ease-in-out infinite; }
+.animate-float-medium { animation: float-medium 6s ease-in-out infinite; }
+.animate-float-fast { animation: float-fast 4s ease-in-out infinite; }
+
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(24px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.5s ease-out both;
+}
+
+@keyframes slide-in-right {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 0.4s ease-out both;
+}
+
+@keyframes spin-slow {
+  to { transform: rotate(360deg); }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 2s linear infinite;
+}
+
+@keyframes gradient-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.animate-gradient {
+  background-size: 200% 200%;
+  animation: gradient-shift 8s ease infinite;
+}
+
+/* ============================================================
+   UTILITÁRIOS
+   ============================================================ */
+
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+
+.scrollbar-hide { 
+  -ms-overflow-style: none; 
+  scrollbar-width: none; 
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* ============================================================
+   ANIMAÇÕES ESPACIAIS — MENTE COLETIVA (CANVAS NEURAL)
+   ============================================================ */
+
+@keyframes bubble-float {
+  0%, 100% { transform: translate(0px, 0px) scale(1); }
+  20% { transform: translate(8px, -12px) scale(1.02); }
+  40% { transform: translate(-6px, 8px) scale(0.98); }
+  60% { transform: translate(10px, -6px) scale(1.01); }
+  80% { transform: translate(-4px, 10px) scale(0.99); }
+}
+
+@keyframes bubble-drift {
+  0%, 100% { transform: translate(0, 0); }
+  33% { transform: translate(12px, -18px); }
+  66% { transform: translate(-8px, 14px); }
+}
+
+@keyframes nebula-pulse {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.4; }
+  50% { transform: scale(1.08) rotate(1deg); opacity: 0.7; }
+}
+
+@keyframes glow-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 20px rgba(124, 58, 237, 0.1),
+      0 0 60px rgba(59, 130, 246, 0.05);
+  }
+  50% {
+    box-shadow:
+      0 0 30px rgba(124, 58, 237, 0.2),
+      0 0 80px rgba(59, 130, 246, 0.1),
+      0 0 120px rgba(124, 58, 237, 0.05);
+  }
+}
+
+@keyframes constellation-move {
+  0% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(20px, -30px) rotate(1deg); }
+  50% { transform: translate(-15px, 15px) rotate(-0.5deg); }
+  75% { transform: translate(10px, -25px) rotate(0.5deg); }
+  100% { transform: translate(0, 0) rotate(0deg); }
+}
+
+@keyframes signal-ring {
+  0% { transform: scale(0.9); opacity: 0.4; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+
+@keyframes signal-wave {
+  0% { transform: scale(1); opacity: 0.5; }
+  100% { transform: scale(2.5); opacity: 0; }
+}
+
+@keyframes star-twinkle {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 0.9; }
+}
+
+.animate-bubble-float {
+  animation: bubble-float var(--float-duration, 8s) ease-in-out infinite;
+  animation-delay: var(--float-delay, 0s);
+}
+
+.animate-bubble-drift {
+  animation: bubble-drift var(--drift-duration, 12s) ease-in-out infinite;
+  animation-delay: var(--drift-delay, 0s);
+}
+
+.animate-nebula-pulse {
+  animation: nebula-pulse 8s ease-in-out infinite;
+}
+
+.animate-glow-pulse {
+  animation: glow-pulse var(--glow-duration, 4s) ease-in-out infinite;
+  animation-delay: var(--glow-delay, 0s);
+}
+
+.animate-constellation {
+  animation: constellation-move var(--constellation-duration, 20s) ease-in-out infinite;
+  animation-delay: var(--constellation-delay, 0s);
+}
+
+.animate-signal-ring {
+  animation: signal-ring 2s ease-out infinite;
+}
+
+.animate-signal-wave {
+  animation: signal-wave 3s ease-out infinite;
+}
+
+.animate-star-twinkle {
+  animation: star-twinkle 4s ease-in-out infinite;
+}
+
+/* ============================================================
+   MÁSCARAS ORGÂNICAS — BORDA CELESTIAL
+   ============================================================ */
+
+.mask-circle-glow {
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 60%, transparent 100%);
+  mask-image: radial-gradient(circle at 50% 50%, black 60%, transparent 100%);
+}
+
+.mask-soft-edge {
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 70%, transparent 100%);
+  mask-image: radial-gradient(circle at 50% 50%, black 70%, transparent 100%);
+}
+
+/* ============================================================
+   CANVAS ESPACIAL — FUNDO COSMOS DO FEED
+   ============================================================ */
+
+.space-canvas {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--color-bubble-bg);
+}
+
+.space-canvas::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: none;
+  pointer-events: none;
+}
+
+/* Scrollbar invisível no feed (overflow hidden) */
+body.feed-active {
+  overflow: hidden;
+}
+
+/* ============================================================
+   ANIMAÇÕES ORGÂNICAS v2 — BARRA DE VIDA + DECAIMENTO
+   ============================================================ */
+
+@keyframes bar-glow-pulse {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.7; }
+}
+
+@keyframes bar-critical-tremor {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-1px); }
+  75% { transform: translateX(1px); }
+}
+
+/* ============================================================
+   ANIMAÇÃO DE IMPLOSÃO — Quando bolha estoura
+   ============================================================ */
+@keyframes implode {
+  0% { transform: scale(1); opacity: 1; filter: blur(0px); }
+  40% { transform: scale(1.15); opacity: 0.8; filter: blur(1px); }
+  100% { transform: scale(0); opacity: 0; filter: blur(4px); }
+}
+
+.animate-implode {
+  animation: implode 0.6s cubic-bezier(0.7, 0.0, 1.0, 0.2) forwards;
+}
+
+/* ============================================================
+   ANIMAÇÃO DE NASCIMENTO — Gota d'água
+   ============================================================ */
+@keyframes spawn {
+  0% { transform: scale(0); opacity: 0; filter: blur(10px); }
+  30% { transform: scale(1.1); opacity: 0.6; filter: blur(2px); }
+  60% { transform: scale(0.95); opacity: 0.9; filter: blur(0px); }
+  100% { transform: scale(1); opacity: 1; filter: blur(0px); }
+}
+
+.animate-spawn {
+  animation: spawn 0.8s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+/* ============================================================
+   CINTILAÇÃO — Glow flicker para bolhas morrendo*/
+
+@keyframes glow-flicker {
+  0%, 100% { opacity: 0.6; }
+  10% { opacity: 0.3; }
+  20% { opacity: 0.8; }
+  30% { opacity: 0.4; }
+  50% { opacity: 0.9; }
+  70% { opacity: 0.2; }
+  80% { opacity: 0.7; }
+}
+
+.animate-glow-flicker {
+  animation: glow-flicker 2s ease-in-out infinite;
+}
+
+/* ============================================================
+   ONDA DE ATENÇÃO — Anéis expansivos
+   ============================================================ */
+@keyframes attention-wave {
+  0% { transform: scale(0.8); opacity: 0.5; }
+  100% { transform: scale(2.5); opacity: 0; }
+}
+
+.animate-attention-wave {
+  animation: attention-wave 1.5s ease-out forwards;
+}
+
+/* ============================================================
+   DISSOLUÇÃO DE TEXTO — Conteúdo que desaparece
+   ============================================================ */
+@keyframes text-dissolve {
+  0% { opacity: 1; filter: blur(0px); }
+  100% { opacity: 0.1; filter: blur(3px); }
+}
+
+.animate-text-dissolve {
+  animation: text-dissolve 2s cubic-bezier(0.6, 0.0, 0.4, 1.0) forwards;
+}
+
+/* ============================================================
+   BARRA DE VIDA — Easing não-linear (cubic-bezier personalizado)
+   ============================================================ */
+.ease-decay {
+  transition-timing-function: cubic-bezier(0.6, 0.0, 0.4, 1.0);
+}
+
+/* ============================================================
+   PARTÍCULA DE SOPRO — Pequeno ponto de ar
+   ============================================================ */
+@keyframes sopro-particle {
+  0% { transform: translate(0, 0) scale(1); opacity: 0.8; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; }
+}
+
+.animate-sopro-particle {
+  animation: sopro-particle 0.8s cubic-bezier(0.25, 0.1, 0.25, 1.0) forwards;
+}
+

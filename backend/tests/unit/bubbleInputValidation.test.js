@@ -16,7 +16,7 @@ describe('bubble creation input validation', () => {
       .send({
         title: 'A ideia do bairro',
         content: 'Vamos transformar a praça em uma quadra comunitária.',
-        subject: 'Esporte comunitário e vida nos bairros',
+        subject: 'Esporte comunitário',
         mediaUrl: 'https://images.example.com/community-court.png',
       });
 
@@ -35,5 +35,15 @@ describe('bubble creation input validation', () => {
 
     expect(response.status).toBe(422);
     expect(response.body.errors.some(({ field }) => field === 'mediaUrl')).toBe(true);
+  });
+
+  it('rejects subjects longer than the configured limit', async () => {
+    const response = await request(createValidationApp()).post('/bubbles').send({
+      title: 'A ideia do bairro',
+      content: 'Uma ideia válida.',
+      subject: 'Esporte comunitário e vida nos bairros',
+    });
+    expect(response.status).toBe(422);
+    expect(response.body.errors.some(({ field }) => field === 'subject')).toBe(true);
   });
 });

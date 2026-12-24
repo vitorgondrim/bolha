@@ -146,7 +146,7 @@ describe('Content reports and feed hiding', () => {
     expect((await request(app)
       .get(`/api/bubbles/user/${author.user._id}`)).body.bubbles).toHaveLength(0);
     expect((await request(app)
-      .get(`/api/users/${author.user.username}`)).body.activeBubbles).toHaveLength(0);
+      .get(`/api/users/${author.user.username}`).set('Authorization', `Bearer ${reporter.token}`)).body.activeBubbles).toHaveLength(0);
     expect((await request(app)
       .patch(`/api/bubbles/${bubble._id}/like`)
       .set('Authorization', `Bearer ${reporter.token}`)).status).toBe(404);
@@ -200,7 +200,8 @@ describe('Content reports and feed hiding', () => {
     const publicDetail = await request(app).get(`/api/bubbles/${bubble._id}`);
     expect(publicDetail.body.bubble.comments).toHaveLength(0);
     expect(publicDetail.body.bubble.commentsCount).toBe(0);
-    const publicProfile = await request(app).get(`/api/users/${author.user.username}`);
+    const publicProfile = await request(app).get(`/api/users/${author.user.username}`)
+      .set('Authorization', `Bearer ${reporter.token}`);
     expect(publicProfile.body.activeBubbles[0].commentsCount).toBe(0);
     expect(publicProfile.body.activeBubbles[0]).not.toHaveProperty('hiddenCommentsCount');
     expect((await request(app)

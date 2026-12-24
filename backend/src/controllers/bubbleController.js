@@ -5,13 +5,13 @@
 // ============================================================
 
 const mongoose = require('mongoose');
+const { getBubbleCommentsPage } = require('../services/bubbleCommentQuery');
 const Bubble = require('../models/Bubble');
 const User = require('../models/User');
-const Follow = require('../models/Follow'); 
+
 const UserBlock = require('../models/UserBlock');
 const Notification = require('../models/Notification');
 const Wallet = require('../models/Wallet');
-const { calculateBadges } = require('../utils/badgeUtils');
 const { resetDailySoprosIfNeeded, DAILY_FREE_SOPROS, DAILY_VERIFIED_SOPROS } = require('../utils/soproUtils');
 
 
@@ -19,17 +19,15 @@ const logger = require('../utils/logger');
 const { deleteOldFile } = require('./uploadController');
 const { createNotification, createNotificationsBulk } = require('../services/notificationService');
 const { OXYGEN } = require('../services/bubbleService');
+const { confirmedLifetimeGain } = require('../utils/lifetimeGain');
 const { bubbleSchema } = require('../schemas/bubbleSchema');
-const { formatUserResponse } = require('../utils/formatUserResponse');
 const { getVerificationTypes } = require('../services/verificationService');
 const {
   maskAnonymousBubbleAuthor,
-  maskAnonymousBubbleAuthors,
 } = require('../utils/bubblePrivacy');
 const { buildSubjectVector, findSimilarTopics, selectTopicMother } = require('../utils/topicMatching');
 const {
   MAX_REMAINING_LIFETIME_MS,
-  activeCycleCondition,
   withActiveCycle,
 } = require('../utils/bubbleLifecycle');
 
@@ -38,22 +36,8 @@ const LEAK_AUDIENCE_WAVE_SIZE = 20;
 const LEAK_AUDIENCE_MAX_WAVES = 5;
 const LEAK_AUDIENCE_COOLDOWN_MS = 2 * 60 * 1000;
 const LEAK_AUDIENCE_CANDIDATE_LIMIT = 500;
-const COMMENT_PAGE_SIZE = 20;
 const LIKE_LIFETIME_MS = 30 * 1000;
 const COMMENT_LIFETIME_MS = 60 * 1000;
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const getBlockedAuthorIds = (userId) => (
-  userId ? UserBlock.distinct('blocked', { blocker: userId }) : Promise.resolve([])
-);
-const buildPublicBubbleQuery = (query, blockedAuthorIds = []) => ({
-  $and: [
-    query,
-    activeCycleCondition(),
-    { isHiddenByModeration: { $ne: true } },
-    ...(blockedAuthorIds.length ? [{ author: { $nin: blockedAuthorIds } }] : []),
-  ],
-});
-
 const getVitalityForExpiryChange = (deltaMs, now) => {
   const nextExpiresAt = { $add: ['$expiresAt', deltaMs] };
   const expiresAt = {
@@ -81,72 +65,6 @@ const getVitalityForExpiryChange = (deltaMs, now) => {
     },
     oxygenDecayRate: decayRate,
     lastOxygenDecayCheck: now,
-  };
-};
-
-const getBubbleCommentsPage = async (bubbleId, page, viewerId, includeHidden = false) => {
-  const commentConditions = [{ $ne: ['$$comment.isHiddenByModeration', true] }];
-  if (viewerId) {
-    commentConditions.push({ $eq: ['$$comment.author', { $literal: viewerId }] });
-  }
-  const commentsExpression = { $ifNull: ['$comments', []] };
-  const visibleCommentsExpression = includeHidden
-    ? commentsExpression
-    : {
-      $filter: {
-        input: commentsExpression,
-        as: 'comment',
-        cond: { $or: commentConditions },
-      },
-    };
-
-  const [result] = await Bubble.aggregate([
-    { $match: { _id: bubbleId } },
-    {
-      $project: {
-        commentsCount: { $size: visibleCommentsExpression },
-        comments: {
-          $let: {
-            vars: {
-              visibleComments: visibleCommentsExpression,
-              count: { $size: visibleCommentsExpression },
-            },
-            in: {
-              $cond: [
-                { $gt: ['$$count', (page - 1) * COMMENT_PAGE_SIZE] },
-                {
-                  $slice: [
-                    '$$visibleComments',
-                    { $max: [0, { $subtract: ['$$count', page * COMMENT_PAGE_SIZE] }] },
-                    {
-                      $min: [
-                        COMMENT_PAGE_SIZE,
-                        { $subtract: ['$$count', (page - 1) * COMMENT_PAGE_SIZE] },
-                      ],
-                    },
-                  ],
-                },
-                [],
-              ],
-            },
-          },
-        },
-      },
-    },
-  ]);
-
-  if (!result) return null;
-
-  const comments = await Bubble.populate(result.comments, {
-    path: 'author',
-    select: 'username',
-  });
-
-  return {
-    comments,
-    commentsCount: result.commentsCount,
-    page,
-    hasMore: result.commentsCount > page * COMMENT_PAGE_SIZE,
   };
 };
 
@@ -196,12 +114,18 @@ const applyReactionToggle = async ({
         ...getVitalityForExpiryChange(wasActive ? -addExpirationMs : addExpirationMs, now),
       },
     }],
-    { returnDocument: 'after', updatePipeline: true }
+    { returnDocument: reactionField === 'likes' ? 'before' : 'after', updatePipeline: true }
   )
     .select('author likes dislikes sopros commentsCount hasLeaked topicGroupId createdAt expiresAt oxygenLevel isAnonymous')
     .exec();
 
   if (updatedBubble) {
+    if (reactionField === 'likes') {
+      const lifetimeAddedMs = wasActive ? 0 : confirmedLifetimeGain(updatedBubble.expiresAt, now, addExpirationMs);
+      const after = await Bubble.findById(bubbleId)
+        .select('author likes dislikes sopros commentsCount hasLeaked topicGroupId createdAt expiresAt oxygenLevel isAnonymous');
+      return { bubble: after || updatedBubble, changed: true, wasActive, lifetimeAddedMs };
+    }
     return { bubble: updatedBubble, changed: true, wasActive };
   }
 
@@ -628,361 +552,7 @@ exports.deleteBubble = async (req, res, next) => {
   }
 };
 
-// ============================================================
-// 3. FEED GERAL
-// ============================================================
-exports.getAllBubbles = async (req, res, next) => {
-  try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
-    const skip = (page - 1) * limit;
-    const blockedAuthorIds = await getBlockedAuthorIds(req.user?._id);
-
-    if (req.query.subject !== undefined) {
-      if (typeof req.query.subject !== 'string') {
-        return res.status(400).json({ message: 'O tema deve ser texto.' });
-      }
-      const subject = req.query.subject.trim();
-      if (subject.length > 80) return res.status(422).json({ message: 'O tema deve ter no máximo 80 caracteres.' });
-      if (!subject) return res.json({ page, totalPages: 0, total: 0, count: 0, bubbles: [], pagination: { page, limit, hasMore: false } });
-
-      const query = buildPublicBubbleQuery({
-        subject: new RegExp(`^${escapeRegex(subject)}$`, 'i'),
-        expiresAt: { $gt: new Date() },
-        diedAt: null,
-      }, blockedAuthorIds);
-      const [matches, total] = await Promise.all([
-        Bubble.find(query)
-          .populate('author', 'username')
-          .select('-comments')
-          .sort({ createdAt: -1 })
-          .skip(skip)
-          .limit(limit)
-          .lean(),
-        Bubble.countDocuments(query),
-      ]);
-      const totalPages = Math.ceil(total / limit);
-      return res.json({
-        page,
-        totalPages,
-        total,
-        count: matches.length,
-        bubbles: maskAnonymousBubbleAuthors(matches, req.user?._id),
-        pagination: { page, limit, hasMore: page < totalPages },
-      });
-    }
-
-    if (req.query.q !== undefined) {
-      if (typeof req.query.q !== 'string') {
-        return res.status(400).json({ message: 'O termo de busca deve ser texto.' });
-      }
-
-      const rawSearch = req.query.q.trim();
-      if (rawSearch.length > 80) {
-        return res.status(422).json({ message: 'A busca deve ter no máximo 80 caracteres.' });
-      }
-
-      if (rawSearch) {
-        const isAuthorSearch = rawSearch.startsWith('@');
-        const searchTerm = isAuthorSearch ? rawSearch.slice(1).trim() : rawSearch;
-        if (!searchTerm) return res.json({
-          page, totalPages: 0, total: 0, count: 0, bubbles: [],
-          pagination: { page, limit, hasMore: false },
-        });
-
-        const searchRegex = new RegExp(escapeRegex(searchTerm), 'i');
-        const matchingAuthor = isAuthorSearch
-          ? await User.findOne({ username: searchTerm.toLowerCase() }).select('_id').lean()
-          : null;
-        const query = buildPublicBubbleQuery({
-          expiresAt: { $gt: new Date() },
-          diedAt: null,
-          ...(isAuthorSearch
-            ? { author: matchingAuthor?._id || { $in: [] } }
-            : {
-              $or: [
-                { title: searchRegex },
-                { content: searchRegex },
-                { subject: searchRegex },
-              ],
-            }),
-        }, blockedAuthorIds);
-        const [matches, total] = await Promise.all([
-          Bubble.find(query)
-            .populate('author', 'username')
-            .select('-comments')
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
-            .lean(),
-          Bubble.countDocuments(query),
-        ]);
-        const totalPages = Math.ceil(total / limit);
-        return res.json({
-          page,
-          totalPages,
-          total,
-          count: matches.length,
-          bubbles: maskAnonymousBubbleAuthors(matches, req.user?._id),
-          pagination: { page, limit, hasMore: page < totalPages },
-        });
-      }
-    }
-    
-    const query = buildPublicBubbleQuery(
-      {
-        expiresAt: { $gt: new Date() },
-        parentBubble: null,
-      },
-      blockedAuthorIds
-    );
-
-    const rootBubbles = await Bubble.find(query)
-      .populate('author', 'username')
-      .select('-comments') 
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    const children = rootBubbles.length
-      ? await Bubble.find(buildPublicBubbleQuery({
-          parentBubble: { $in: rootBubbles.map((bubble) => bubble._id) },
-          expiresAt: { $gt: new Date() },
-        }, blockedAuthorIds))
-          .populate('author', 'username')
-          .select('-comments')
-          .sort({ commentsCount: -1, createdAt: -1 })
-          .lean()
-      : [];
-    const childrenByParent = new Map();
-    for (const child of children) {
-      const parentId = child.parentBubble.toString();
-      const group = childrenByParent.get(parentId) || [];
-      group.push(maskAnonymousBubbleAuthor(child, req.user?._id));
-      childrenByParent.set(parentId, group);
-    }
-    const bubbles = rootBubbles.map((bubble) => ({
-      ...maskAnonymousBubbleAuthor(bubble, req.user?._id),
-      children: childrenByParent.get(bubble._id.toString()) || [],
-    }));
-      
-    const total = await Bubble.countDocuments(query);
-    const totalPages = Math.ceil(total / limit);
-    
-    return res.json({
-      page,
-      totalPages,
-      total,
-      count: bubbles.length,
-      bubbles,
-      pagination: {
-        page,
-        limit,
-        hasMore: page < totalPages,
-      },
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 4. FEED DE SEGUIDOS
-// ============================================================
-exports.getFollowingFeed = async (req, res, next) => {
-  try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
-    const skip = (page - 1) * limit;
-
-    const listFollowing = await Follow.find({ follower: req.user._id }).select('following').lean();
-    const blockedAuthorIds = await getBlockedAuthorIds(req.user._id);
-    const blockedAuthorIdSet = new Set(blockedAuthorIds.map((id) => String(id)));
-    const followingIds = listFollowing
-      .map((follow) => follow.following)
-      .filter((userId) => !blockedAuthorIdSet.has(String(userId)));
-
-    if (followingIds.length === 0) {
-      return res.json({ page, totalPages: 0, total: 0, bubbles: [], message: "Você não segue ninguém ainda." });
-    }
-
-    const query = buildPublicBubbleQuery({
-      author: { $in: followingIds },
-      expiresAt: { $gt: new Date() },
-      parentBubble: null
-    }, blockedAuthorIds);
-
-    const bubbles = await Bubble.find(query)
-      .populate('author', 'username')
-      .select('-comments')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    const total = await Bubble.countDocuments(query);
-    return res.json({
-      page,
-      totalPages: Math.ceil(total / limit),
-      total,
-      count: bubbles.length,
-      bubbles: maskAnonymousBubbleAuthors(bubbles, req.user?._id),
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 5. MINHAS BOLHAS
-// ============================================================
-exports.getMyBubbles = async (req, res, next) => {
-  try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, parseInt(req.query.limit, 10) || 20);
-    const skip = (page - 1) * limit;
-    
-    const bubbles = await Bubble.find({ author: req.user._id })
-      .populate('author', 'username')
-      .select('-comments')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-      
-    const total = await Bubble.countDocuments({ author: req.user._id });
-    return res.json({
-      page,
-      totalPages: Math.ceil(total / limit),
-      total,
-      bubbles: maskAnonymousBubbleAuthors(bubbles, req.user._id),
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 6. BUSCAR BOLHA POR ID
-// ============================================================
-const buildParentChain = async (bubble, viewerId, includeHidden) => {
-  const chain = [];
-  let current = bubble;
-  let depth = 0;
-  
-  while (current.parentBubble && depth < 5) {
-    const visibilityFilter = includeHidden
-      ? {}
-      : {
-        $or: [
-          { isHiddenByModeration: { $ne: true } },
-          ...(viewerId ? [{ author: viewerId }] : []),
-        ],
-      };
-    const parent = await Bubble.findOne(withActiveCycle({ _id: current.parentBubble, ...visibilityFilter }))
-      .populate('author', 'username')
-      .select('content author parentBubble createdAt isAnonymous isHiddenByModeration')
-      .lean();
-    if (!parent) break;
-    chain.unshift(parent);
-    current = parent;
-    depth++;
-  }
-  return chain;
-};
-
-exports.getBubbleById = async (req, res, next) => {
-  try {
-    const bubble = await Bubble.findById(req.params.id)
-      .populate('author', 'username')
-      .select('-comments');
-
-    const viewerId = req.user?._id;
-    const viewerIsAuthor = bubble && String(bubble.author?._id || bubble.author) === String(viewerId);
-    const includeHidden = req.user?.role === 'admin';
-    if (
-      !bubble ||
-      bubble.expiresAt <= new Date() ||
-      (bubble.isHiddenByModeration && !viewerIsAuthor && !includeHidden)
-    ) {
-      return res.status(404).json({ message: 'Bolha não encontrada ou já estourou.' });
-    }
-
-    const commentsPage = await getBubbleCommentsPage(bubble._id, 1, viewerId, includeHidden);
-    if (!commentsPage) {
-      return res.status(404).json({ message: 'Bolha não encontrada ou já estourou.' });
-    }
-
-    const bubbleResponse = maskAnonymousBubbleAuthor(bubble.toObject(), req.user?._id);
-    bubbleResponse.comments = commentsPage.comments;
-    bubbleResponse.commentsCount = commentsPage.commentsCount;
-    bubbleResponse.commentsPage = commentsPage.page;
-    bubbleResponse.commentsHasMore = commentsPage.hasMore;
-    
-    const parentChain = (await buildParentChain(bubble, viewerId, includeHidden)).map(
-      (item) => maskAnonymousBubbleAuthor(item, req.user?._id)
-    );
-    const childVisibilityFilter = includeHidden
-      ? {}
-      : {
-        $or: [
-          { isHiddenByModeration: { $ne: true } },
-          ...(viewerId ? [{ author: viewerId }] : []),
-        ],
-      };
-    const childBubbles = (await Bubble.find({
-      parentBubble: bubble._id,
-      expiresAt: { $gt: new Date() },
-      ...activeCycleCondition(),
-      ...childVisibilityFilter,
-    })
-      .populate('author', 'username')
-      .select('-comments')
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .lean()).map((item) => maskAnonymousBubbleAuthor(item, req.user?._id));
-      
-    return res.json({ bubble: bubbleResponse, childBubbles, parentChain });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-exports.getBubbleComments = async (req, res, next) => {
-  try {
-    const page = req.query.page === undefined ? 1 : Number(req.query.page);
-    if (!Number.isSafeInteger(page) || page < 1 || page > Math.floor(Number.MAX_SAFE_INTEGER / COMMENT_PAGE_SIZE)) {
-      return res.status(400).json({ message: 'Página de comentários inválida.' });
-    }
-
-    const bubble = await Bubble.findById(req.params.id)
-      .select('expiresAt author isHiddenByModeration')
-      .lean();
-
-    const viewerIsAuthor = bubble && String(bubble.author) === String(req.user?._id);
-    const includeHidden = req.user?.role === 'admin';
-    if (
-      !bubble ||
-      bubble.expiresAt <= new Date() ||
-      (bubble.isHiddenByModeration && !viewerIsAuthor && !includeHidden)
-    ) {
-      return res.status(404).json({ message: 'Bolha não encontrada ou já estourou.' });
-    }
-
-    const commentsPage = await getBubbleCommentsPage(bubble._id, page, req.user?._id, includeHidden);
-    if (!commentsPage) {
-      return res.status(404).json({ message: 'Bolha não encontrada ou já estourou.' });
-    }
-
-    return res.json({
-      success: true,
-      ...commentsPage,
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
+Object.assign(exports, require('./bubbleFeedController'), require('./bubbleReadController'));
 
 // ============================================================
 // 7. LIKE (TOGGLE ATÔMICO)
@@ -1039,6 +609,7 @@ exports.toggleLike = async (req, res, next) => {
       message: changed
         ? (wasActive ? 'Like removido.' : '❤️ Curtida! +30 segundos de vida.')
         : (hasLiked ? 'Curtida já registrada.' : 'Like já removido.'),
+      lifetimeAddedMs: result.lifetimeAddedMs || 0,
       ...updatePayload
     });
   } catch (error) {
@@ -1191,14 +762,16 @@ exports.useSopro = async (req, res, next) => {
     // ============================================================
     const { injectOxygen } = require('../services/bubbleService');
 
-    const updatedBubble = await injectOxygen({
+    const injectionResult = await injectOxygen({
       bubbleId,
       userId,
       source: 'sopro',
       deductFromWallet: usedPurchasedSopro,
       applyVipMultiplier: applyVipMultiplier && usedPurchasedSopro,
       addToSoprosArray: true,
+      reportLifetimeGain: true,
     });
+    const updatedBubble = injectionResult?.bubble;
 
     // ─── CONFLICT / ERROR DETECTION ────────────────────────────
     if (!updatedBubble) {
@@ -1239,7 +812,7 @@ exports.useSopro = async (req, res, next) => {
     });
 
     const maxOxygen = updatedBubble.maxOxygen || OXYGEN.MAX_DEFAULT;
-    const oxygenBeforeSopro = updatedBubble.oxygenLevel - oxygenAmount;
+    const oxygenBeforeSopro = updatedBubble.oxygenLevel - oxygenAmount * (maxOxygen / OXYGEN.MAX_DEFAULT);
     const wasCritical = maxOxygen > 0 && (oxygenBeforeSopro / maxOxygen) * 100 <= 25;
     if (wasCritical && !updatedBubble.hasLeaked && userDoc) {
       await createNotification(req.io, {
@@ -1279,6 +852,7 @@ exports.useSopro = async (req, res, next) => {
 
     return res.json({
       success: true,
+      lifetimeAddedMs: injectionResult.lifetimeAddedMs,
       message: usedPurchasedSopro
         ? `💨 Sopro VIP usado! Até +${soproMinutes} min de vida.`
         : `💨 Sopro usado! Até +${soproMinutes} min de vida.`,
@@ -1329,7 +903,7 @@ const rollbackUserCounters = async (userId, usedDailySopro) => {
 exports.addComment = async (req, res, next) => {
   try {
     const bubbleId = req.params.id; // CORRECAO: Usar req.params.id
-    const { text } = req.body;
+    const { text, parentCommentId } = req.body;
     const userId = req.user._id;
     
     if (typeof text !== 'string' || !text.trim()) {
@@ -1338,6 +912,11 @@ exports.addComment = async (req, res, next) => {
     if (text.trim().length > 280) {
       return res.status(422).json({ message: 'Comentário: máximo 280 caracteres.' });
     }
+    if (parentCommentId != null &&
+      (typeof parentCommentId !== 'string' || !/^[a-f\d]{24}$/i.test(parentCommentId))) {
+      return res.status(400).json({ message: 'Comentário pai inválido.' });
+    }
+    const parentId = parentCommentId ? new mongoose.Types.ObjectId(parentCommentId) : null;
 
     const now = new Date();
     const commentObj = {
@@ -1345,6 +924,7 @@ exports.addComment = async (req, res, next) => {
       author: userId,
       text: text.trim(),
       createdAt: now,
+      ...(parentId ? { parentCommentId: parentId } : {}),
     };
     const timeChange = COMMENT_LIFETIME_MS;
     const cooldownPath = `lastCommentAtByAuthor.${userId.toString()}`;
@@ -1352,6 +932,7 @@ exports.addComment = async (req, res, next) => {
       withActiveCycle({
         _id: bubbleId,
         expiresAt: { $gt: now },
+        ...(parentId ? { comments: { $elemMatch: { _id: parentId, isHiddenByModeration: { $ne: true } } } } : {}),
         $or: [
           { [cooldownPath]: { $exists: false } },
           { [cooldownPath]: { $lte: new Date(now.getTime() - 30000) } },
@@ -1384,6 +965,12 @@ exports.addComment = async (req, res, next) => {
       const activeBubble = await Bubble.exists(withActiveCycle({ _id: bubbleId, expiresAt: { $gt: now } }, now));
       if (!activeBubble) {
         return res.status(410).json({ message: 'A bolha estourou antes do envio do comentário!' });
+      }
+      if (parentId && !await Bubble.exists({
+        _id: bubbleId,
+        comments: { $elemMatch: { _id: parentId, isHiddenByModeration: { $ne: true } } },
+      })) {
+        return res.status(404).json({ message: 'Comentário pai não encontrado nesta bolha.' });
       }
       return res.status(429).json({ message: 'Aguarde 30 segundos para comentar novamente.' });
     }
@@ -1467,113 +1054,6 @@ exports.popBubble = async (req, res, next) => {
       success: true,
       message: '💥 Bolha estourada!',
       popCount: updatedBubble.popCount
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 11. BOLHAS VAZADAS
-// ============================================================
-exports.getLeakedBubbles = async (req, res, next) => {
-  try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, parseInt(req.query.limit, 10) || 15);
-    const skip = (page - 1) * limit;
-    
-    const blockedAuthorIds = await getBlockedAuthorIds(req.user?._id);
-    const query = buildPublicBubbleQuery(
-      { hasLeaked: true, expiresAt: { $gt: new Date() } },
-      blockedAuthorIds
-    );
-
-    const leaked = await Bubble.find(query)
-      .populate('author', 'username')
-      .select('-comments')
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-      
-    const total = await Bubble.countDocuments(query);
-    return res.json({
-      page,
-      totalPages: Math.ceil(total / limit),
-      total,
-      count: leaked.length,
-      leaks: maskAnonymousBubbleAuthors(leaked, req.user?._id),
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 12. PERFIL DO USUÁRIO
-// ============================================================
-exports.getProfile = async (req, res, next) => {
-  try {
-    const user = await User.findById(req.user._id).select('-password').lean();
-    if (!user) {
-      return res.status(404).json({ message: 'Usuário não encontrado.' });
-    }
-
-    const activeBubbles = await Bubble.find(withActiveCycle({ author: req.user._id, expiresAt: { $gt: new Date() } }))
-      .select('-comments')
-      .sort({ expiresAt: 1 })
-      .limit(50)
-      .lean();
-      
-    const badges = calculateBadges(user);
-    const hasLeakedBubble = activeBubbles.some(bubble => bubble.hasLeaked === true);
-    
-    return res.json({
-      user: formatUserResponse(user, hasLeakedBubble),
-      activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user._id),
-      badges
-    });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-// ============================================================
-// 13. HISTÓRICO DE BOLHAS DE UM USUÁRIO
-// ============================================================
-exports.getUserBubbles = async (req, res, next) => {
-  try {
-    const userId = req.params.userId;
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, parseInt(req.query.limit, 10) || 20);
-    const skip = (page - 1) * limit;
-
-    const canSeeHidden = req.user?.role === 'admin' || String(req.user?._id) === String(userId);
-    const visibilityQuery = {
-      author: userId,
-      isAnonymous: { $ne: true },
-      ...(!canSeeHidden ? { isHiddenByModeration: { $ne: true } } : {}),
-    };
-    const now = new Date();
-    const query = withActiveCycle({ ...visibilityQuery, expiresAt: { $gt: now } }, now);
-    const bubbles = await Bubble.find(query)
-      .populate('author', 'username')
-      .select('-comments')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-      
-    const [total, expiredCount] = await Promise.all([
-      Bubble.countDocuments(query),
-      Bubble.countDocuments({ ...visibilityQuery, expiresAt: { $lte: now } }),
-    ]);
-    return res.json({
-      page,
-      totalPages: Math.ceil(total / limit),
-      total,
-      expiredCount,
-      bubbles: maskAnonymousBubbleAuthors(bubbles, req.user?._id),
     });
   } catch (error) {
     return next(error);

@@ -21,7 +21,7 @@ const consoleFormat = printf(({ level, message, timestamp, stack, ...metadata })
 });
 
 // Configuração de transporte de arquivo
-const fileTransport = new DailyRotateFile({
+const fileTransport = process.env.NODE_ENV === 'test' ? null : new DailyRotateFile({
   filename: 'logs/app-%DATE%.log',
   datePattern: 'YYYY-MM-DD',
   zippedArchive: true,
@@ -52,12 +52,12 @@ const logger = winston.createLogger({
         consoleFormat
       )
     }),
-    fileTransport
+    ...(fileTransport ? [fileTransport] : [])
   ],
-  exceptionHandlers: [
+  exceptionHandlers: process.env.NODE_ENV === 'test' ? [] : [
     new winston.transports.File({ filename: 'logs/exceptions.log' })
   ],
-  rejectionHandlers: [
+  rejectionHandlers: process.env.NODE_ENV === 'test' ? [] : [
     new winston.transports.File({ filename: 'logs/rejections.log' })
   ]
 });

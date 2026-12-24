@@ -1,5 +1,5 @@
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+const { assertLocalTestMongoUri, connectLocalTestMongo } = require('./localTestMongo.cjs');
+if (require.main === module) assertLocalTestMongoUri(process.env.MONGO_URI);
 
 const mongoose = require('mongoose');
 const Bubble = require('../src/models/Bubble');
@@ -8,11 +8,12 @@ const Notification = require('../src/models/Notification');
 const BATCH_SIZE = 250;
 
 const migrateNotificationPrivacy = async () => {
+  assertLocalTestMongoUri(process.env.MONGO_URI);
   if (!process.env.MONGO_URI) {
     throw new Error('MONGO_URI nao esta configurada.');
   }
 
-  await mongoose.connect(process.env.MONGO_URI);
+  await connectLocalTestMongo(mongoose, process.env.MONGO_URI);
   let operations = [];
   let migrated = 0;
 

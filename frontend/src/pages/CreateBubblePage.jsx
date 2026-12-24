@@ -17,18 +17,82 @@
 // esta é uma página completa com layout dedicado.
 // ============================================================
 
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ImagePlus, Lightbulb, X } from 'lucide-react';
 import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
+import '../styles/create-bubble.css';
+
+function CreatePageFrame({ embedded, onClose, showTips, onToggleTips, onCloseTips, children }) {
+  const tipsRef = useRef(null);
+  const tipsButtonRef = useRef(null);
+  useEffect(() => {
+    if (!showTips) return undefined;
+    const closeOutside = event => {
+      if (!tipsRef.current?.contains(event.target)) onCloseTips();
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [showTips, onCloseTips]);
+  const page = <section className="create-bubble-page" role={embedded ? 'dialog' : undefined}
+    aria-modal={embedded ? true : undefined} aria-labelledby="create-bubble-heading"
+    onKeyDown={embedded ? event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'Tab') {
+        const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled])')]
+          .filter(element => element.getClientRects().length);
+        if (!controls.length) return;
+        if (event.shiftKey && document.activeElement === controls[0]) {
+          event.preventDefault();
+          controls.at(-1).focus();
+        } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
+          event.preventDefault();
+          controls[0].focus();
+        }
+      }
+    } : undefined}>
+    <header className="create-bubble-page__header">
+      <div ref={tipsRef} className="create-bubble-page__help" onKeyDown={event => {
+        if (event.key === 'Escape' && showTips) {
+          event.preventDefault();
+          event.stopPropagation();
+          onCloseTips();
+          tipsButtonRef.current?.focus();
+        }
+      }}>
+        <button ref={tipsButtonRef} type="button" aria-label="Dicas" aria-expanded={showTips}
+          aria-controls="create-bubble-tips" onClick={onToggleTips}>
+          <Lightbulb size={18} aria-hidden="true" /><span>Dicas</span>
+        </button>
+        {showTips && <ul id="create-bubble-tips">
+          <li>Um título claro ajuda outras pessoas a encontrar sua conversa.</li>
+          <li>Escolha um assunto ou escreva um assunto personalizado.</li>
+          <li>Você pode anexar uma imagem ou GIF de até 5 MB.</li>
+          <li>Interações renovam a vida da bolha até o limite de 48 horas restantes.</li>
+        </ul>}
+      </div>
+      <button type="button" className="create-bubble-page__close" onClick={onClose} aria-label="Fechar criação da conversa">
+        <X size={18} aria-hidden="true" /> Fechar
+      </button>
+      <h1 id="create-bubble-heading">Criar Bolha</h1>
+      <p>Dê vida a uma ideia. Interações renovam o contador até 48h restantes.</p>
+    </header>
+    {children}
+  </section>;
+  return embedded ? page : <BubbleHUD>{page}</BubbleHUD>;
+}
 
 // ============================================================
 // CONSTANTES
 // ============================================================
 const MAX_TITLE_LENGTH = 60;
 const MAX_CONTENT_LENGTH = 500;
-const MAX_SUBJECT_LENGTH = 80;
+const MAX_SUBJECT_LENGTH = 24;
+const hasMinimumSubjectLetters = value => (value.match(/\p{L}/gu) || []).length >= 2;
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 // Assuntos principais (sempre visíveis)
@@ -40,23 +104,86 @@ const EXTRA_SUBJECTS = [
   'Inspiração', 'Crítica', 'Poesia', 'Conto', 'Review', 'Notícia', 'Tutorial',
 ];
 
-// Dicas rápidas (tooltip)
-const TIPS = [
-  { icon: '📌', text: 'Título chamativo atrai mais atenção' },
-  { icon: '❤️', text: 'Curtidas dão +10min de vida' },
-  { icon: '💬', text: 'Comentários dão +30min de vida' },
-  { icon: '🫧', text: 'Sopros dão +120min de vida' },
-  { icon: '💥', text: 'Dislikes reduzem -15min de vida' },
-  { icon: '⚡', text: 'Com 12 pontos de energia, a bolha vaza!' },
-];
+function useMobileSubjects() {
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 600px)').matches);
+  const [ranking, setRanking] = useState(null);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 600px)');
+    const update = () => setMobile(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (!mobile) return undefined;
+    const controller = new AbortController();
+    api.get('/bubbles/commented-subjects', { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setRanking(Array.isArray(data.subjects) ? data.subjects : []);
+    }).catch(() => { if (!controller.signal.aborted) setRanking([]); });
+    return () => controller.abort();
+  }, [mobile]);
+  const ranked = [...new Set((ranking || []).filter(item => typeof item === 'string' &&
+    item.trim().length <= MAX_SUBJECT_LENGTH && hasMinimumSubjectLetters(item)).map(item => item.trim()))].slice(0, 5);
+  const suggestions = [...ranked];
+  for (const item of [...MAIN_SUBJECTS, ...EXTRA_SUBJECTS]) {
+    if (suggestions.length >= 5) break;
+    if (!suggestions.some(existing => existing.toLocaleLowerCase('pt-BR') === item.toLocaleLowerCase('pt-BR'))) suggestions.push(item);
+  }
+  return { mobile, suggestions, fallback: ranked.length < 5 };
+}
+
+function CompactSubjectPicker({ options, fallback, value, custom, disabled, onChange }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const list = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = event => { if (!root.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const show = () => {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const items = [...(list.current?.querySelectorAll('[role="option"]') || [])];
+      (items.find(item => item.getAttribute('aria-selected') === 'true') || items[0])?.focus();
+    });
+  };
+  const close = () => { setOpen(false); trigger.current?.focus(); };
+  return <div ref={root} className="create-bubble-page__compact-picker" onKeyDown={event => {
+    if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); }
+    if (open && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const items = [...list.current.querySelectorAll('[role="option"]')];
+      const index = items.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+        (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    }
+  }}>
+    <button id="create-bubble-subject" type="button" ref={trigger} aria-label="Assunto" aria-haspopup="listbox" aria-expanded={open}
+      aria-controls="create-subject-options" disabled={disabled} onClick={() => open ? close() : show()}>
+      {!custom && value}<ChevronDown size={15} aria-hidden="true" />
+    </button>
+    {open && <div ref={list} className="create-bubble-page__options">
+      <div id="create-subject-options" role="listbox" aria-label="Assuntos">
+        {[...options, 'Personalizado'].map((item, index) => <button type="button" role="option" key={index}
+          aria-selected={item === 'Personalizado' ? custom : !custom && item === value}
+          onClick={() => { onChange(item === 'Personalizado' ? '__custom' : item); close(); }}>{item}</button>)}
+      </div>
+      {fallback && <small>Inclui temas básicos quando faltam temas comentados.</small>}
+    </div>}
+  </div>;
+}
 
 // ============================================================
 // COMPONENTE PRINCIPAL
 // ============================================================
-export default function CreateBubblePage() {
+export default function CreateBubblePage({ embedded = false, onClose }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const { mobile, suggestions, fallback } = useMobileSubjects();
 
   // ============================================================
   // ESTADO DO FORMULÁRIO
@@ -66,12 +193,14 @@ export default function CreateBubblePage() {
   const [content, setContent] = useState('');
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
-  const [showMediaInput, setShowMediaInput] = useState(false);
-  const [showAllSubjects, setShowAllSubjects] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [showTips, setShowTips] = useState(false);
+  const [customSubject, setCustomSubject] = useState(() => Boolean(searchParams.get('subject') &&
+    ![...MAIN_SUBJECTS, ...EXTRA_SUBJECTS].includes(searchParams.get('subject'))));
+  const [subjectTouched, setSubjectTouched] = useState(false);
+  const invalidSubject = customSubject && !hasMinimumSubjectLetters(subject);
 
   // ============================================================
   // REFS
@@ -79,6 +208,23 @@ export default function CreateBubblePage() {
   // ============================================================
   const titleInputRef = useRef(null);
   const contentInputRef = useRef(null);
+  const mediaInputRef = useRef(null);
+  const customSubjectRef = useRef(null);
+  const changeSubject = value => {
+    setCustomSubject(value === '__custom');
+    setSubject(value === '__custom' ? '' : value);
+    setSubjectTouched(false);
+    if (value === '__custom') requestAnimationFrame(() => customSubjectRef.current?.focus());
+  };
+
+  useEffect(() => () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
+  const closePage = () => {
+    if (onClose) onClose();
+    else navigate('/feed');
+  };
 
   // ============================================================
   // HANDLER: SELEÇÃO DE ARQUIVO
@@ -87,6 +233,7 @@ export default function CreateBubblePage() {
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    e.target.value = '';
 
     if (file.size > MAX_FILE_SIZE) {
       setError('A imagem deve ter no máximo 5MB.');
@@ -104,6 +251,11 @@ export default function CreateBubblePage() {
   // ============================================================
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (invalidSubject) {
+      setSubjectTouched(true);
+      customSubjectRef.current?.focus();
+      return;
+    }
 
     // Validações manuais com foco no campo com erro
     if (!title.trim()) {
@@ -125,7 +277,7 @@ export default function CreateBubblePage() {
       // Constrói FormData para envio multipart
       const formData = new FormData();
       formData.append('title', title.trim());
-      formData.append('subject', subject);
+      formData.append('subject', subject.trim() || 'Geral');
       formData.append('content', content.trim());
 
       if (imageFile) {
@@ -162,285 +314,75 @@ export default function CreateBubblePage() {
   // RENDER
   // ============================================================
   return (
-    <BubbleHUD>
-      <div className="max-w-2xl mx-auto pb-32">
-        {/* ============================================================
-            CABEÇALHO
-            ============================================================ */}
-        <div className="text-center mb-8">
-          <h1 className="section-heading text-3xl">
-            Criar Bolha
-          </h1>
-          <p className="text-slate-500 mt-2 text-sm">
-            Dê vida a uma ideia. Interações renovam o contador até 48h restantes.
-          </p>
-        </div>
+    <CreatePageFrame embedded={embedded} onClose={closePage} showTips={showTips}
+      onToggleTips={() => setShowTips(value => !value)} onCloseTips={() => setShowTips(false)}>
+      <div className={`create-bubble-page__sphere${imagePreview ? ' has-media' : ''}`}>
+        {imagePreview && <div className="create-bubble-page__media-layer" aria-hidden="true"><img src={imagePreview} alt="" /></div>}
+        <form className="create-bubble-page__form" onSubmit={handleSubmit}>
+          <div className="create-bubble-page__subject">
+            <label htmlFor="create-bubble-subject" className="create-bubble-page__sr">Assunto</label>
+            {customSubject && <>
+              <label htmlFor="custom-bubble-subject" className="create-bubble-page__sr">Assunto personalizado</label>
+              <input id="custom-bubble-subject" ref={customSubjectRef} value={subject} maxLength={MAX_SUBJECT_LENGTH}
+                onChange={event => {
+                  const value = event.target.value.slice(0, MAX_SUBJECT_LENGTH);
+                  setSubject(value);
+                  if (mobile) setSubjectTouched(Boolean(value.trim()));
+                }}
+                onBlur={() => { if (subject.trim()) setSubjectTouched(true); }} aria-invalid={subjectTouched && invalidSubject}
+                aria-describedby={subjectTouched && invalidSubject ? 'create-subject-error' : undefined}
+                placeholder="Tema personalizado" disabled={loading} />
+            </>}
+            {mobile ? <CompactSubjectPicker options={suggestions} fallback={fallback} value={subject}
+              custom={customSubject} disabled={loading} onChange={changeSubject} /> : <><select id="create-bubble-subject"
+              className={customSubject ? 'create-bubble-page__subject-picker' : undefined}
+              value={customSubject ? '__custom' : subject} disabled={loading}
+              onChange={event => {
+                changeSubject(event.target.value);
+              }}>
+              {[...MAIN_SUBJECTS, ...EXTRA_SUBJECTS].map(item => <option key={item} value={item}>{item}</option>)}
+              <option value="__custom">Assunto personalizado</option>
+            </select>
+            <ChevronDown size={15} aria-hidden="true" /></>}
+            {subjectTouched && invalidSubject && <span id="create-subject-error" className="create-bubble-page__subject-error" role="alert">Use pelo menos 2 letras.</span>}
+          </div>
+          <div className="create-bubble-page__fields">
+          {error && <p className="create-bubble-page__notice is-error" role="alert">{error}</p>}
+          {success && <p className="create-bubble-page__notice" role="status">Bolha criada com sucesso!</p>}
 
-        {/* ============================================================
-            FORMULÁRIO
-            ============================================================ */}
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* ----------------------------------------------------------
-              MENSAGEM DE ERRO
-              ---------------------------------------------------------- */}
-          {error && (
-            <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3 text-red-400 text-sm text-center">
-              💨 {error}
-            </div>
-          )}
-
-          {/* ----------------------------------------------------------
-              MENSAGEM DE SUCESSO
-              ---------------------------------------------------------- */}
-          {success && (
-            <div className="rounded-xl bg-green-500/10 border border-green-500/30 p-3 text-green-400 text-sm text-center animate-pulse">
-              🎉 Bolha soprada com sucesso!
-            </div>
-          )}
-
-          {/* ============================================================
-              CAMPO: TÍTULO
-              ============================================================ */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-400">
-              <span>📌</span> TÍTULO
-              <span className="text-cyan-500">*</span>
-              <span className="text-slate-600 text-[10px] ml-auto">
-                {title.length}/{MAX_TITLE_LENGTH}
-              </span>
-            </label>
-            <input
-              ref={titleInputRef}
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value.slice(0, MAX_TITLE_LENGTH))}
-              placeholder="O que você quer dizer?"
-              className="w-full bg-slate-900/50 rounded-xl border border-slate-700 px-4 py-3 text-white placeholder-slate-600 outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/30 transition"
-              disabled={loading}
-            />
+          <div className="create-bubble-page__field create-bubble-page__title">
+            <label htmlFor="create-bubble-title" className="create-bubble-page__sr">Título</label>
+            <input id="create-bubble-title" ref={titleInputRef} value={title} maxLength={MAX_TITLE_LENGTH}
+              onChange={event => setTitle(event.target.value.slice(0, MAX_TITLE_LENGTH))}
+              placeholder="O que você quer dizer?" disabled={loading}
+              aria-describedby="create-title-count" />
+            <span id="create-title-count" className="create-bubble-page__count">{title.length}/{MAX_TITLE_LENGTH}</span>
+          </div>
+          <div className="create-bubble-page__field create-bubble-page__message">
+            <label htmlFor="create-bubble-content" className="create-bubble-page__sr">Mensagem</label>
+            <textarea id="create-bubble-content" ref={contentInputRef} value={content} maxLength={MAX_CONTENT_LENGTH}
+              onChange={event => setContent(event.target.value.slice(0, MAX_CONTENT_LENGTH))}
+              placeholder="Escreva sua ideia aqui..." rows={3} disabled={loading}
+              aria-describedby="create-content-count" />
+            <span id="create-content-count" className="create-bubble-page__count">{content.length}/{MAX_CONTENT_LENGTH}</span>
           </div>
 
-          {/* ============================================================
-              CAMPO: MENSAGEM (COM ANEXO INTEGRADO)
-              ============================================================ */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-400">
-              <span>💬</span> MENSAGEM
-              <span className="text-cyan-500">*</span>
-              <span className="text-slate-600 text-[10px] ml-auto">
-                {content.length}/{MAX_CONTENT_LENGTH}
-              </span>
-            </label>
-            <div className="relative">
-              <textarea
-                ref={contentInputRef}
-                value={content}
-                onChange={(e) => setContent(e.target.value.slice(0, MAX_CONTENT_LENGTH))}
-                rows={4}
-                placeholder="Escreva sua ideia aqui..."
-                className="w-full bg-slate-900/50 rounded-xl border border-slate-700 px-4 py-3 text-white placeholder-slate-600 outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/30 resize-none"
-                disabled={loading}
-              />
-
-              {/* Botão de anexar imagem (dentro do textarea) */}
-              <div className="absolute bottom-3 right-3 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowMediaInput(!showMediaInput)}
-                  className={`p-1.5 rounded-lg transition ${
-                    showMediaInput || imageFile
-                      ? 'text-cyan-400 bg-slate-700'
-                      : 'text-slate-400 bg-slate-800 hover:bg-slate-700'
-                  }`}
-                  title="Adicionar imagem ou GIF"
-                >
-                  🖼️
-                </button>
-              </div>
-            </div>
+          <input ref={mediaInputRef} type="file" accept="image/*" hidden disabled={loading}
+            onChange={handleFileChange} aria-label="Selecionar imagem ou GIF" />
           </div>
-
-          {/* ============================================================
-              CAMPO: UPLOAD DE IMAGEM (CONDICIONAL)
-              Aparece quando o usuário clica no botão 🖼️.
-              ============================================================ */}
-          {showMediaInput && (
-            <div className="rounded-xl bg-slate-900/30 border border-slate-700 p-4 space-y-3 animate-in slide-in-from-top-2 duration-200">
-              <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-                <span>🖼️</span> ADICIONAR IMAGEM OU GIF
-              </div>
-
-              <label className="flex flex-col items-center justify-center border border-dashed border-slate-700 hover:border-cyan-500/40 bg-slate-900/20 rounded-xl p-5 cursor-pointer transition-all group min-h-28">
-                {imagePreview ? (
-                  /* Preview da imagem selecionada */
-                  <div className="w-full flex flex-col justify-center items-center">
-                    <img
-                      src={imagePreview}
-                      alt="Preview"
-                      className="max-w-full max-h-36 rounded-lg object-contain border border-slate-700 bg-slate-950/40 p-1"
-                    />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setImageFile(null);
-                        setImagePreview('');
-                      }}
-                      className="text-[11px] text-red-400 hover:text-red-300 font-medium mt-3 flex items-center gap-1 transition-colors"
-                    >
-                      ✕ Remover imagem
-                    </button>
-                  </div>
-                ) : (
-                  /* Área de upload vazia */
-                  <>
-                    <span className="text-xl mb-1 group-hover:scale-110 transition-transform">
-                      📂
-                    </span>
-                    <span className="text-xs text-slate-400 group-hover:text-cyan-400 transition-colors font-medium">
-                      Clique para selecionar do seu computador
-                    </span>
-                    <span className="text-[10px] text-slate-600 font-mono mt-1">
-                      PNG, JPG ou GIF de até 5MB
-                    </span>
-                  </>
-                )}
-
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileChange}
-                  className="hidden"
-                  disabled={loading}
-                />
-              </label>
+          <div className="create-bubble-page__actions">
+            <div className="create-bubble-page__tools">
+              <button type="button" aria-label="Adicionar imagem ou GIF" title="Adicionar imagem ou GIF"
+                onClick={() => mediaInputRef.current?.click()} disabled={loading}><ImagePlus size={18} aria-hidden="true" /></button>
+              {imagePreview && <button type="button" className="create-bubble-page__remove-media"
+                onClick={() => { setImageFile(null); setImagePreview(''); }}><X size={15} aria-hidden="true" /> Remover foto</button>}
             </div>
-          )}
-
-          {/* ============================================================
-              CAMPO: ASSUNTO
-              Badges clicáveis. Principais sempre visíveis.
-              Extras aparecem ao clicar "+ mais".
-              ============================================================ */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-400">
-              <span>🏷️</span> ASSUNTO
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {MAIN_SUBJECTS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setSubject(s)}
-                  className={`px-3 py-1.5 rounded-full text-xs transition-all ${
-                    subject === s
-                      ? 'bg-[#1d2c35] border border-[#49636b] text-[#c1d5d7] font-medium'
-                      : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
-
-              <button
-                type="button"
-                onClick={() => setShowAllSubjects(!showAllSubjects)}
-                className="px-3 py-1.5 rounded-full text-xs bg-slate-800/30 text-slate-500 hover:text-cyan-400 transition"
-              >
-                {showAllSubjects ? '− menos' : '+ mais'}
-              </button>
-            </div>
-
-            {/* Assuntos extras (expansíveis) */}
-            {showAllSubjects && (
-              <div className="flex flex-wrap gap-2 mt-2 pt-2 border-t border-slate-800 animate-in slide-in-from-top-1 duration-200">
-                {EXTRA_SUBJECTS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setSubject(s)}
-                    className={`px-3 py-1.5 rounded-full text-xs transition-all ${
-                      subject === s
-                        ? 'bg-[#1d2c35] border border-[#49636b] text-[#c1d5d7] font-medium'
-                        : 'bg-slate-800/30 text-slate-500 hover:bg-slate-700'
-                    }`}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="pt-2">
-              <label htmlFor="custom-bubble-subject" className="mb-1 block text-[11px] text-slate-500">
-                Não encontrou? Escreva qualquer assunto
-              </label>
-              <input
-                id="custom-bubble-subject"
-                type="text"
-                value={subject}
-                onChange={(event) => setSubject(event.target.value.slice(0, MAX_SUBJECT_LENGTH))}
-                maxLength={MAX_SUBJECT_LENGTH}
-                placeholder="Ex.: astronomia, culinária, basquete..."
-                className="w-full rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 placeholder-slate-600 outline-none transition focus:border-cyan-500/50"
-              />
-              <p className="mt-1 text-right text-[10px] text-slate-600">{subject.length}/{MAX_SUBJECT_LENGTH}</p>
-            </div>
-          </div>
-
-          {/* ============================================================
-              BOTÃO DE SUBMISSÃO
-              ============================================================ */}
-          <button
-            type="submit"
-            disabled={loading || !title.trim() || !content.trim()}
-            className="btn-primary mt-6 w-full py-3.5 text-base disabled:bg-slate-700"
-          >
-            <div className="flex items-center justify-center gap-2">
-              {loading ? (
-                <>
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  <span>Publicando...</span>
-                </>
-              ) : (
-                <span>Publicar bolha</span>
-              )}
-            </div>
-          </button>
-
-          {/* ============================================================
-              TOOLTIP DE DICAS
-              Aparece ao passar o mouse sobre "💡 Dicas".
-              ============================================================ */}
-          <div className="flex justify-center mt-4">
-            <div className="relative">
-              <button
-                type="button"
-                onMouseEnter={() => setShowTips(true)}
-                onMouseLeave={() => setShowTips(false)}
-                className="text-slate-500 hover:text-cyan-400 transition text-sm flex items-center gap-1"
-              >
-                <span>💡</span> Dicas
-              </button>
-
-              {showTips && (
-                <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-64 p-3 rounded-xl bg-slate-900 border border-slate-700 shadow-xl z-10 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="space-y-2">
-                    {TIPS.map((tip, i) => (
-                      <div key={i} className="flex items-center gap-2 text-xs text-slate-300">
-                        <span>{tip.icon}</span>
-                        <span>{tip.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {/* Setinha do tooltip */}
-                  <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rotate-45 bg-slate-900 border-r border-b border-slate-700" />
-                </div>
-              )}
-            </div>
+            <button type="submit" className="create-bubble-page__submit" disabled={loading || !title.trim() || !content.trim()}>
+              {loading ? 'Publicando...' : 'Criar bolha'}
+            </button>
           </div>
         </form>
       </div>
-    </BubbleHUD>
+    </CreatePageFrame>
   );
 }

@@ -3,6 +3,7 @@ import { LogOut, UserRound, Bell, ShieldCheck } from 'lucide-react';
 import BubbleHUD from '../components/BubbleHUD';
 import useAuth from '../hooks/useAuth';
 import useToast from '../hooks/useToast';
+import { isFeatureAvailable } from '../config/temporaryFeatures';
 
 export default function Settings() {
   const { user, logout } = useAuth();
@@ -56,7 +57,9 @@ export default function Settings() {
               </p>
               <button
                 type="button"
-                onClick={() => navigate('/notifications')}
+                disabled={!isFeatureAvailable('notifications')}
+                title={!isFeatureAvailable('notifications') ? 'Indisponível por enquanto' : undefined}
+                onClick={() => { if (isFeatureAvailable('notifications')) navigate('/notifications'); }}
                 className="mt-4 rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 hover:border-lime-400/50"
               >
                 Abrir notificações

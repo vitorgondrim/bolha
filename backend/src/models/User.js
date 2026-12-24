@@ -96,6 +96,10 @@ const userSchema = new mongoose.Schema({
     enum: ['local', 'google'],
     default: 'local'
   },
+  usernameChangeUsed: {
+    type: Boolean,
+    default: false,
+  },
 
   // ============================================================
   // METADADOS DO PERFIL

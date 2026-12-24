@@ -13,6 +13,8 @@ const formatUserResponse = (userDoc, hasLeakedBubble = false) => {
   delete result.password;
   delete result.email;
   delete result.googleId;
+  delete result.authProvider;
+  delete result.usernameChangeUsed;
   delete result.verificationHistory;
   delete result.verifiedTypes;
   delete result.purchasedVerificationExpiresAt;
