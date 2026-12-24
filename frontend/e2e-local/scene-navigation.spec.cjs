@@ -1,4 +1,5 @@
-const { test, expect, request: playwrightRequest } = require('@playwright/test');
+const { test } = require('./isolatedTest.cjs');
+const { expect, request: playwrightRequest } = require('@playwright/test');
 const path = require('node:path');
 
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
@@ -42,8 +43,8 @@ test('mapa, conversa e comentário mantêm a cadeia real em desktop e celular', 
   const breathed = page.waitForResponse(r => r.url() === `${api}/bubbles/${b}/sopro` && r.request().method() === 'POST');
   await page.getByRole('button', { name: /Penso assim, \d+ sopros/ }).click();
   expect((await breathed).status()).toBe(200);
-  await page.getByRole('link', { name: 'Comentários' }).click();
-  await expect(page).toHaveURL(/#scene-discussion$/);
+  await page.getByRole('button', { name: 'Comentários' }).click();
+  await expect(page.getByLabel('Escrever comentário')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Discussão coletiva' })).toBeVisible();
 
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -57,13 +58,15 @@ test('mapa, conversa e comentário mantêm a cadeia real em desktop e celular', 
       if (process.env.BOLHA_SCREENSHOT_DIR && ['before', 'after'].includes(process.env.BOLHA_SCENE_CAPTURE_STAGE)) {
         await scene.screenshot({ path: path.join(process.env.BOLHA_SCREENSHOT_DIR, `scene-actions-${process.env.BOLHA_SCENE_CAPTURE_STAGE}-${viewport.width}.png`) });
       }
-      await scene.getByRole('button', { name: /Abrir comentário de/ }).click();
+      const commentButton = scene.getByRole('button', { name: /Abrir resposta de/ });
+      await commentButton.focus();
+      await commentButton.click();
       await expect(scene.getByRole('button', { name: 'Voltar', exact: true })).toBeVisible();
       await scene.reload();
       await scene.locator('.scene-related__orb').click();
       await expect(scene.getByRole('heading', { name: 'Piada do elevador' })).toBeVisible();
       await scene.getByRole('button', { name: 'Voltar', exact: true }).click();
-      await expect(scene.getByRole('heading', { name: 'Contexto da conversa' })).toBeVisible();
+      await expect(scene.getByRole('article', { name: 'Comentário em foco' })).toContainText('Comentário local');
       await scene.getByRole('button', { name: 'Voltar', exact: true }).click();
       await expect(scene.getByRole('button', { name: 'Voltar', exact: true })).toHaveCount(0);
       await scene.locator('.scene-related__orb').scrollIntoViewIfNeeded();

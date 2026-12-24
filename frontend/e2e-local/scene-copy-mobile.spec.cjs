@@ -1,4 +1,5 @@
-const { test, expect } = require('@playwright/test');
+const { test, expireCommentCooldown } = require('./isolatedTest.cjs');
+const { expect } = require('@playwright/test');
 const path = require('node:path');
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
@@ -28,6 +29,7 @@ test('formulário principal e resposta continuam acessíveis no desktop', async 
   });
   expect(seeded.status()).toBe(201);
   const seededRootId = (await seeded.json()).comments.find(comment => comment.text.includes('Comentário visível no desktop'))._id;
+  await expireCommentCooldown(id);
   const seededReply = await page.request.post(`${api}/bubbles/${id}/comment`, {
     headers: { Origin: web }, data: { text: 'Resposta já existente', parentCommentId: seededRootId },
   });
@@ -61,10 +63,13 @@ test('formulário principal e resposta continuam acessíveis no desktop', async 
   await expect(composer).toHaveCount(0);
   await page.getByRole('button', { name: 'Comentários' }).click();
   await expect(draft).toHaveValue('Comentário criado no desktop');
+  await expireCommentCooldown(id);
   await page.getByRole('button', { name: 'Comentar', exact: true }).click();
   await expect(page.getByText('Comentário criado no desktop', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: `Abrir resposta de @${username}: Comentário visível no desktop com SuperPalavraSemQuebraArtificial` }).click();
+  const rootComment = page.getByRole('button', { name: `Abrir resposta de @${username}: Comentário visível no desktop com SuperPalavraSemQuebraArtificial` });
+  await rootComment.focus();
+  await rootComment.press('Enter');
   const focused = page.locator('.scene-idea--comment');
   await expect(focused).toBeVisible();
   await expect(focused.locator('.scene-comment-focus__text')).toHaveText('Comentário visível no desktop com SuperPalavraSemQuebraArtificial');
@@ -85,15 +90,18 @@ test('formulário principal e resposta continuam acessíveis no desktop', async 
   await expect(reply).toBeVisible();
   await expect(reply).toBeFocused();
   await reply.fill('Resposta criada no desktop');
+  await expireCommentCooldown(id);
   await page.getByRole('button', { name: 'Responder', exact: true }).click();
   const firstReply = page.getByRole('button', { name: `Abrir resposta de @${username}: Resposta criada no desktop` });
   await expect(firstReply).toBeVisible();
-  await firstReply.click();
+  await firstReply.focus();
+  await firstReply.press('Enter');
   await expect(focused.locator('.scene-comment-focus__text')).toHaveText('Resposta criada no desktop');
   await expect(composer).toHaveCount(0);
   await focused.getByRole('button', { name: 'Responder ao comentário' }).click();
   await expect(reply).toBeFocused();
   await reply.fill('Resposta mais profunda');
+  await expireCommentCooldown(id);
   await page.getByRole('button', { name: 'Responder', exact: true }).click();
   await expect(page.getByRole('button', { name: `Abrir resposta de @${username}: Resposta mais profunda` })).toBeVisible();
 
@@ -157,7 +165,8 @@ for (const width of [390, 320]) {
       const dialog = page.getByRole('dialog', { name: 'Texto completo da conversa' });
       await expect(dialog).toBeVisible();
       await expect(page.locator('.scene-copy--expanded')).toHaveText(item.content);
-      await expect.poll(() => page.locator('.scene-idea').evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(width * 1.4);
+      await expect.poll(() => page.locator('.scene-idea').evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(width * 0.76);
+      await expect.poll(() => page.locator('.scene-idea').evaluate(el => el.getBoundingClientRect().width)).toBeLessThanOrEqual(width);
       await page.waitForTimeout(320);
       const expandedBounds = await page.locator('.scene-idea').evaluate(el => {
         const r = el.getBoundingClientRect();

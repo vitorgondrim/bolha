@@ -2,6 +2,8 @@
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { mongo: mongoDriver } = require('mongoose');
 
 const root = path.resolve(__dirname, '../..');
 function localPort(value, fallback) {
@@ -90,6 +92,14 @@ process.once('SIGTERM', () => { cleanup().finally(() => process.exit(143)); });
   try {
     mongo = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
     env.MONGO_URI = mongo.getUri('bolha_test');
+    env.BOLHA_E2E_INSTANCE = randomUUID();
+    const markerClient = new mongoDriver.MongoClient(env.MONGO_URI);
+    try {
+      await markerClient.connect();
+      await markerClient.db('bolha_test').collection('_e2e_instance').insertOne({ _id: env.BOLHA_E2E_INSTANCE });
+    } finally {
+      await markerClient.close();
+    }
     const backend = start(['src/server.js'], path.join(root, 'backend'), `[CHECKPOINT] Servidor iniciado com sucesso na porta ${apiPort}.`);
     const frontend = start(['scripts/localE2EVite.mjs'], path.join(root, 'frontend'), 'BOLHA_LOCAL_VITE_READY');
     await Promise.all([

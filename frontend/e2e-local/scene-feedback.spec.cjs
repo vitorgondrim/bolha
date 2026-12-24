@@ -1,4 +1,5 @@
-const { test, expect, request: playwrightRequest } = require('@playwright/test');
+const { test } = require('./isolatedTest.cjs');
+const { expect, request: playwrightRequest } = require('@playwright/test');
 const path = require('node:path');
 
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
@@ -73,7 +74,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('status').filter({ hasText: 'Tempo acrescentado' })).toContainText('+30s');
     await capture(page, 'like', width);
     await expect(like).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: /Abrir comentário de/ }).click();
+    const commentLink = page.getByRole('button', { name: /Abrir resposta de/ });
+    await commentLink.focus();
+    await commentLink.click();
     await page.getByRole('button', { name: 'Voltar', exact: true }).click();
     await like.click();
     await expect(like).toHaveAttribute('aria-pressed', 'false');

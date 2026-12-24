@@ -1,4 +1,5 @@
-const { test, expect, request: playwrightRequest } = require('@playwright/test');
+const { test } = require('./isolatedTest.cjs');
+const { expect, request: playwrightRequest } = require('@playwright/test');
 
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;

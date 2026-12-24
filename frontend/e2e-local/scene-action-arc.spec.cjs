@@ -1,4 +1,5 @@
-const { test, expect, request } = require('@playwright/test');
+const { test } = require('./isolatedTest.cjs');
+const { expect, request } = require('@playwright/test');
 const path = require('node:path');
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
@@ -76,6 +77,6 @@ test('ações seguem o arco com espaço para toque em desktop e celular', async 
   await expect(page.locator('.scene-gain--mobile')).toHaveText('+30s');
   await page.getByRole('button', { name: /Penso assim, \d+ sopros/ }).click();
   await expect(page.locator('.scene-gain--mobile')).toHaveText('+15min');
-  await page.getByRole('link', { name: 'Comentários' }).click();
+  await page.getByRole('button', { name: 'Comentários' }).click();
   await expect(page.getByRole('heading', { name: 'Discussão coletiva' })).toBeVisible();
 });

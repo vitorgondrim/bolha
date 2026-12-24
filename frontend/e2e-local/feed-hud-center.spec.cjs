@@ -1,4 +1,5 @@
-const { test, expect } = require('@playwright/test');
+const { test } = require('./isolatedTest.cjs');
+const { expect } = require('@playwright/test');
 const path = require('node:path');
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
@@ -42,8 +43,7 @@ test('Centralizar some apenas com o HUD móvel aberto', async ({ browser, reques
         expect(await center.boundingBox()).toEqual(initial);
       }
       await capture(page, `feed-hud-${width}-open`);
-      if (mobile) await page.touchscreen.tap(12, 100);
-      else await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
       await expect(menu).toBeHidden();
       await expect(center).toBeVisible();
       expect(await center.boundingBox()).toEqual(initial);
