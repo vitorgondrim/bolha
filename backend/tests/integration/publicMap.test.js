@@ -51,6 +51,7 @@ it('returns only active public summaries to visitors', async () => {
   expect(response.body.bubbles.map(item => item._id)).not.toContain(String(hidden._id));
   expect(response.body.bubbles.map(item => item._id)).not.toContain(String(ended._id));
   const summary = response.body.bubbles.find(item => item._id === String(active._id));
+
   expect(summary).not.toHaveProperty('content');
   expect(summary).not.toHaveProperty('author');
   expect(summary).not.toHaveProperty('comments');
@@ -63,6 +64,7 @@ it('protects details, comments and account routes while members can read details
   await request(app).get('/api/bubbles/' + active._id).expect(401);
   await request(app).get('/api/bubbles/' + active._id + '/comments').expect(401);
   await request(app).get('/api/users/map_test').expect(401);
+
   const detail = await request(app).get('/api/bubbles/' + active._id).set('Authorization', 'Bearer ' + token);
   expect(detail.status).toBe(200);
   expect(detail.body.bubble.content).toBe('Full content must stay private');

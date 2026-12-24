@@ -795,7 +795,7 @@ exports.useSopro = async (req, res, next) => {
       applyVipMultiplier && usedPurchasedSopro ? walletOxygenMultiplier : 1
     );
     const oxygenAmount = Number(
-      ((soproMinutes / 60) * OXYGEN.DECAY_RATE_DEFAULT).toFixed(4)
+      ((soproMinutes / 60) * (updatedBubble.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT)).toFixed(4)
     );
 
     // ============================================================

@@ -53,7 +53,6 @@ function CompactLegacyRedirect() {
   if (loading) return <PageLoader />;
   return <Navigate to={signed ? '/feed' : '/'} replace />;
 }
-
 function CompactCreateRedirect() {
   const { signed, loading } = useAuth();
   if (loading) return <PageLoader />;
@@ -110,7 +109,6 @@ function TemporaryFeatureRoute() {
     </BubbleHUD>
   );
 }
-
 function AdminRoute() {
   const { user } = useAuth();
   return user?.role === 'admin' ? <Outlet /> : <Navigate to="/feed" replace />;
@@ -181,6 +179,7 @@ export default function App() {
           </Route>
         </Route>
         {/* ROTAS PRIVADAS */}
+        <Route path="/feed" element={<Feed />} />
         <Route element={<PrivateRoute />}>
           <Route path="/profile" element={<Profile />} />
           <Route path="/profile/:username" element={<Profile />} />

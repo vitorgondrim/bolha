@@ -97,7 +97,6 @@ test('positions every selected conversation in a crowded mobile map without over
     }));
   }
 });
-
 test('frames the mobile map without changing bubble positions or sizes', () => {
   const nodes = [
     { x: 272, y: 544, radius: 60 },

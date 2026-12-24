@@ -60,6 +60,7 @@ describe('Profile bubble history', () => {
     const publicOwnProfile = await request(app)
       .get(`/api/bubbles/user/${owner._id}`)
       .set('Authorization', `Bearer ${visitorToken}`);
+
     const oneExpiredProfile = await request(app).get(`/api/bubbles/user/${oneExpiredUser._id}`).set('Authorization', `Bearer ${visitorToken}`);
     const zeroExpiredProfile = await request(app).get(`/api/bubbles/user/${zeroExpiredUser._id}`).set('Authorization', `Bearer ${visitorToken}`);
 

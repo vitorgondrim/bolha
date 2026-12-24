@@ -57,7 +57,6 @@ test('paused features cover direct URLs and query strings without affecting map 
     assert.equal(item.hint, 'Indisponível por enquanto');
   }
 });
-
 test('ADM is only offered to administrators and follows the common destinations', () => {
   assert.equal(getHudDestinations(false).some(({ path }) => path === '/moderation'), false);
   assert.equal(getHudDestinations(true).at(-1).path, '/moderation');

@@ -56,8 +56,8 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
       oxygenLevel: 50,
       maxOxygen: 100,
       oxygenDecayRate: OXYGEN.DECAY_RATE_DEFAULT,
-      lastOxygenDecayCheck: new Date(Date.now() - ELAPSED_HOURS * 60 * 60 * 1000),
-      expiresAt: new Date(Date.now() - 10000),
+      lastOxygenDecayCheck: new Date(Date.now() - 3600000),
+      expiresAt: expiry,
       hasLeaked: false,
     });
 
@@ -141,7 +141,7 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
       });
 
       expect(result).not.toBeNull();
-      expect(result.expiresAt.getTime()).toBeGreaterThan(before);
+      expect(result.expiresAt.getTime() - before).toBe(30000);
       const decayRate = result.oxygenDecayRate || OXYGEN.DECAY_RATE_DEFAULT;
       const expectedMs = (result.oxygenLevel / decayRate) * 60 * 60 * 1000;
       const expected = new Date(Date.now() + expectedMs);
@@ -149,4 +149,61 @@ describe('Vitalidade — consistência entre oxygenLevel e expiresAt', () => {
       expect(diff).toBeLessThan(2000);
     });
   });
+  it.each([100, 1000])('sopro adiciona 15 minutos com capacidade %i e respeita o teto', async (capacity) => {
+    const expiry = new Date(Date.now() + 24 * 3600000);
+    const bubble = await Bubble.create({
+      title: 'Sopro por tempo',
+      content: 'Teste de vitalidade',
+      author: user._id,
+      maxOxygen: capacity,
+      expiresAt: expiry,
+    });
+    const voter = new mongoose.Types.ObjectId();
+    const result = await injectOxygen({
+      bubbleId: bubble._id, userId: voter, source: 'sopro', addToSoprosArray: true,
+    });
+    expect(result.expiresAt.getTime() - expiry.getTime()).toBe(15 * 60000);
+    expect(result.oxygenDecayRate).toBeCloseTo(capacity / 48, 6);
+    expect(result.oxygenInjections.at(-1).amount).toBeCloseTo(capacity / 48 * 0.25, 6);
+    expect(await injectOxygen({
+      bubbleId: bubble._id, userId: voter, source: 'sopro', addToSoprosArray: true,
+    })).toBeNull();
+
+    const nearCap = await Bubble.create({
+      title: 'Sopro perto do teto',
+      content: 'Teste de limite',
+      author: user._id,
+      maxOxygen: capacity,
+      expiresAt: new Date(Date.now() + 48 * 3600000 - 5 * 60000),
+    });
+    const capped = await injectOxygen({
+      bubbleId: nearCap._id, userId: new mongoose.Types.ObjectId(), source: 'sopro', addToSoprosArray: true,
+    });
+    const remaining = capped.expiresAt.getTime() - Date.now();
+    expect(remaining).toBeLessThanOrEqual(48 * 3600000);
+    expect(remaining).toBeGreaterThan(48 * 3600000 - 2000);
+    expect(capped.oxygenLevel).toBeCloseTo(capacity, 1);
+
+    const full = await Bubble.create({
+      title: 'Sopro no teto',
+      content: 'Teste de limite',
+      author: user._id,
+      maxOxygen: capacity,
+      expiresAt: new Date(Date.now() + 48 * 3600000 + 10000),
+    });
+    await expect(injectOxygen({
+      bubbleId: full._id, userId: new mongoose.Types.ObjectId(), source: 'sopro', addToSoprosArray: true,
+    })).rejects.toMatchObject({ code: 'LIFETIME_AT_CAP', statusCode: 409 });
+    const expired = await Bubble.create({
+      title: 'Sopro expirado',
+      content: 'Teste de expiração',
+      author: user._id,
+      maxOxygen: capacity,
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    expect(await injectOxygen({
+      bubbleId: expired._id, userId: new mongoose.Types.ObjectId(), source: 'sopro', addToSoprosArray: true,
+    })).toBeNull();
+  });
+
 });

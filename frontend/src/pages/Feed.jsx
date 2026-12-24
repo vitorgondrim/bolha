@@ -143,7 +143,6 @@ export default function Feed() {
   const cameraRef = useRef({ x: 0, y: 0 });
   const centeredViewportRef = useRef('');
   const [mapPulse, setMapPulse] = useState(0);
-
   const [visibleLimit, setVisibleLimit] = useState(24);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -242,6 +241,7 @@ export default function Feed() {
     draggedRef.current = false;
   };
 
+
   const conversations = useMemo(() => flattenConversations(rootBubbles), [rootBubbles]);
   const categoryBubbles = conversations;
   const selected = useMemo(() => selectFeedBubbles(categoryBubbles, visibleLimit), [categoryBubbles, visibleLimit]);
@@ -257,12 +257,14 @@ export default function Feed() {
     if (positions.length && centeredViewportRef.current !== key) {
       centeredViewportRef.current = key;
       centerMap();
+
     }
   }, [initialCamera, viewport.width, viewport.height, positions.length, centerMap]);
   const handleOpen = useCallback((id) => navigate(`/bubble/${id}`, signed ? {
     state: { backgroundLocation: location, mapHistoryIndex: window.history.state?.idx },
   } : undefined), [navigate, location, signed]);
   const loadMore = async () => {
+
     if (categoryBubbles.length > visibleLimit) {
       setVisibleLimit((limit) => limit + 12);
       return;
@@ -290,6 +292,7 @@ export default function Feed() {
             Essa bolha já expirou ou não está mais disponível.
           </div>
         )}
+
         {isLoading ? (
           <div role="status" className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">As conversas estão chegando…</div>
         ) : isError ? (

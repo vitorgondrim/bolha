@@ -20,6 +20,7 @@ let mongoServer;
  * Call in describe-level `beforeAll` in each test file.
  */
 async function startMemoryServer() {
+
   mongoServer = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
   const uri = mongoServer.getUri('bolha_test');
   await mongoose.connect(uri);

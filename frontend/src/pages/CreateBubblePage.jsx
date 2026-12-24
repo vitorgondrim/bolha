@@ -86,6 +86,19 @@ function CreatePageFrame({ embedded, onClose, showTips, onToggleTips, onCloseTip
   return embedded ? page : <BubbleHUD>{page}</BubbleHUD>;
 }
 
+function CreatePageFrame({ embedded, onClose, children }) {
+  if (!embedded) return <BubbleHUD>{children}</BubbleHUD>;
+  return (
+    <section className="lean-action-panel" role="dialog" aria-modal="true" aria-labelledby="lean-create-heading">
+      <header className="lean-action-panel__header">
+        <h2 id="lean-create-heading">Criar conversa</h2>
+        <button type="button" onClick={onClose} aria-label="Fechar criação da conversa">Fechar</button>
+      </header>
+      {children}
+    </section>
+  );
+}
+
 // ============================================================
 // CONSTANTES
 // ============================================================

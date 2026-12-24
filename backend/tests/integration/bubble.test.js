@@ -1,3 +1,9 @@
+// Credenciais fictícias para o fluxo OAuth simulado nos testes.
+process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+process.env.GOOGLE_CALLBACK_URL = 'http://localhost:5000/api/auth/google/callback';
+process.env.FRONTEND_URL = 'http://localhost:5173';
+
 // ============================================================
 // BOLHA - INTEGRATION TESTS: Bubble Atomicity & Critical Flows
 // Stack: Vitest + Supertest + mongodb-memory-server
@@ -186,13 +192,14 @@ describe('Bubble Integration Suite', () => {
 
   // ─── Global Arrange (once per suite, database is fresh) ───
   describe('Atomic oxygen injection', () => {
-    it('should apply pending decay and cap concurrent injections in one update', async () => {
+    it('should cap concurrent injections at 48 hours remaining', async () => {
       const { user } = await createTestUser({ username: 'oxygen_race_author' });
       const bubble = await Bubble.create({
         title: 'Bolha de teste de concorrência',
         content: 'Várias interações simultâneas não podem sobrescrever oxigênio.',
         author: user._id,
         oxygenLevel: 90,
+        expiresAt: new Date(Date.now() + 48 * 3600000 - 60000),
         maxOxygen: 100,
         oxygenDecayRate: 10,
         lastOxygenDecayCheck: new Date(Date.now() - 60 * 60 * 1000),
@@ -220,11 +227,13 @@ describe('Bubble Integration Suite', () => {
         content: 'O tempo sem conversa reduz o oxigênio antes da próxima interação.',
         author: user._id,
         oxygenLevel: 50,
+        expiresAt: new Date(Date.now() + 24 * 3600000),
         maxOxygen: 100,
         oxygenDecayRate: 10,
         lastOxygenDecayCheck: new Date(Date.now() - 2 * 60 * 60 * 1000),
       });
 
+      const initialExpiry = bubble.expiresAt.getTime();
       await injectOxygen({ bubbleId: bubble._id, userId: user._id, source: 'like' });
 
       const updatedBubble = await Bubble.findById(bubble._id).lean();
@@ -237,7 +246,7 @@ describe('Bubble Integration Suite', () => {
 
   describe('Bubble search', () => {
     it('should search active bubbles by text and @username with literal query matching', async () => {
-      const { user } = await createTestUser({ username: 'search_bubble_author' });
+      const { user, token } = await createTestUser({ username: 'search_bubble_author' });
       const bubble = await Bubble.create({
         title: 'Basquete no bairro',
         content: 'Uma conversa sobre esporte e comunidade.',
@@ -250,6 +259,7 @@ describe('Bubble Integration Suite', () => {
         .query({ q: 'basquete', limit: 10 });
       const authorResults = await request(app)
         .get('/api/bubbles')
+        .set('Authorization', `Bearer ${token}`)
         .query({ q: '@search_bubble_author', limit: 10 });
       const literalResults = await request(app)
         .get('/api/bubbles')
@@ -613,7 +623,7 @@ describe('Bubble Integration Suite', () => {
         expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       });
 
-      const latestPage = await request(app).get(`/api/bubbles/${bubble._id}`);
+      const latestPage = await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${author.token}`);
       expect(latestPage.status).toBe(200);
       expect(latestPage.body.bubble.commentsCount).toBe(25);
       expect(latestPage.body.bubble.comments).toHaveLength(20);
@@ -621,14 +631,14 @@ describe('Bubble Integration Suite', () => {
       expect(latestPage.body.bubble.comments[19].text).toBe('Comment 25');
       expect(latestPage.body.bubble.commentsHasMore).toBe(true);
 
-      const olderPage = await request(app).get(`/api/bubbles/${bubble._id}/comments?page=2`);
+      const olderPage = await request(app).get(`/api/bubbles/${bubble._id}/comments?page=2`).set('Authorization', `Bearer ${author.token}`);
       expect(olderPage.status).toBe(200);
       expect(olderPage.body.comments).toHaveLength(5);
       expect(olderPage.body.comments[0].text).toBe('Comment 1');
       expect(olderPage.body.comments[4].text).toBe('Comment 5');
       expect(olderPage.body.hasMore).toBe(false);
 
-      const invalidPage = await request(app).get(`/api/bubbles/${bubble._id}/comments?page=0`);
+      const invalidPage = await request(app).get(`/api/bubbles/${bubble._id}/comments?page=0`).set('Authorization', `Bearer ${author.token}`);
       expect(invalidPage.status).toBe(400);
     });
   });
@@ -660,7 +670,8 @@ describe('Bubble Integration Suite', () => {
         expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       });
 
-      const response = await request(app).get(`/api/bubbles/${detailBubble._id}`);
+      const viewer = await createTestUser({ username: 'detail_viewer' });
+      const response = await request(app).get(`/api/bubbles/${detailBubble._id}`).set('Authorization', `Bearer ${viewer.token}`);
 
       expect(response.status).toBe(200);
       expect(response.body.bubble.author).toEqual({ username: 'Anônimo' });
@@ -715,7 +726,8 @@ describe('Bubble Integration Suite', () => {
         username: 'Anônimo',
       });
 
-      const publicUserBubbles = await request(app).get(`/api/bubbles/user/${owner.user._id}`);
+      await request(app).get(`/api/bubbles/user/${owner.user._id}`).expect(401);
+      const publicUserBubbles = await request(app).get(`/api/bubbles/user/${owner.user._id}`).set('Authorization', `Bearer ${viewer.token}`);
       expect(publicUserBubbles.body.bubbles.map((bubble) => bubble._id)).toContain(String(publicBubble._id));
       expect(publicUserBubbles.body.bubbles.map((bubble) => bubble._id)).not.toContain(String(anonymousBubble._id));
 
