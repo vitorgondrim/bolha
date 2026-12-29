@@ -8,7 +8,7 @@ const mongoose = require('mongoose');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const request = require('supertest');
-const jwt = require('jsonwebtoken');
+const { createTestSession } = require('../setup');
 const User = require('../../src/models/User');
 const Bubble = require('../../src/models/Bubble');
 const bubbleRoutes = require('../../src/routes/bubbleRoutes');
@@ -29,8 +29,8 @@ beforeAll(async () => {
   app.use(express.json(), cookieParser());
   app.use('/api/bubbles', bubbleRoutes);
   app.use('/api/users', userRoutes);
-  const user = await User.create({ username: 'map_test', email: 'map@example.com', password: 'test-password-123' });
-  token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const user = await User.create({ username: 'map_test', email: 'map@example.com', password: 'test-password-123', emailVerifiedAt: new Date() });
+  token = await createTestSession(user);
   const base = { author: user._id, content: 'Full content must stay private', expiresAt: new Date(Date.now() + 3600000) };
   active = await Bubble.create({ ...base, title: 'Active map title' });
   expired = await Bubble.create({ ...base, title: 'Expired map title', expiresAt: new Date(Date.now() - 1000) });
@@ -53,7 +53,7 @@ it('returns only active public summaries to visitors', async () => {
   const summary = response.body.bubbles.find(item => item._id === String(active._id));
 
   expect(summary).not.toHaveProperty('content');
-  expect(summary).not.toHaveProperty('author');
+  expect(summary.author).toEqual({ username: 'map_test', displayName: '', avatarUrl: null });
   expect(summary).not.toHaveProperty('comments');
   expect(summary).not.toHaveProperty('mediaUrl');
   const search = await request(app).get('/api/bubbles').query({ q: 'Full content must stay private' });
@@ -63,7 +63,9 @@ it('returns only active public summaries to visitors', async () => {
 it('protects details, comments and account routes while members can read details', async () => {
   await request(app).get('/api/bubbles/' + active._id).expect(401);
   await request(app).get('/api/bubbles/' + active._id + '/comments').expect(401);
-  await request(app).get('/api/users/map_test').expect(401);
+  const profile = await request(app).get('/api/users/map_test').expect(200);
+  expect(profile.body.activeBubbles).toHaveLength(0);
+  expect(profile.body.user).not.toHaveProperty('email');
 
   const detail = await request(app).get('/api/bubbles/' + active._id).set('Authorization', 'Bearer ' + token);
   expect(detail.status).toBe(200);

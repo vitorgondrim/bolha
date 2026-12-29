@@ -49,7 +49,7 @@ export default function BubbleComments({ bubble, showComments, showCommentForm, 
                 className="text-[10px] font-semibold text-cyan-400 mb-0.5 cursor-pointer hover:text-cyan-300 transition-colors"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (comment.author?.username) navigate(`/profile/${comment.author.username}`);
+                  if (comment.author?._id && comment.author.username !== 'Anônimo') navigate(`/profile/${comment.author.username}`);
                 }}
               >
                 @{comment.author?.username || 'anon'}

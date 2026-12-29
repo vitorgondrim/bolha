@@ -12,12 +12,6 @@
 // ============================================================
 require('./bootstrap');
 
-const path = require('path');
-const dotenv = require('dotenv');
-
-// Força o carregamento do arquivo .env que está na raiz (um nível acima de src)
-if (process.env.NODE_ENV !== 'test') dotenv.config({ path: path.resolve(__dirname, '../.env') });
-
 // ============================================================
 // [CHECKPOINT 3] — Logger
 // ============================================================
@@ -55,7 +49,6 @@ const { startVitalityWatcher } = require('./jobs/checkVitality');
 const { joinBubbleRoom, leaveBubbleRoom } = require('./utils/socketBubbleRoom');
 const cron = require('node-cron');
 const { cleanupOrphanFiles } = require('./jobs/cleanupOrphanUploads');
-const { expireDirectMessages } = require('./jobs/expireDirectMessages');
 
 // Importação de Rotas do Ecossistema
 const authRoutes = require('./routes/authRoutes');
@@ -66,7 +59,7 @@ const uploadRoutes = require('./routes/uploadRoutes');
 const moderationRoutes = require('./routes/moderationRoutes');
 const verificationRoutes = require('./routes/verificationRoutes');
 const walletRoutes = require('./routes/walletRoutes');
-const directMessageRoutes = require('./routes/directMessageRoutes');
+const profileNoteRoutes = require('./routes/profileNoteRoutes');
 process.stdout.write('[CHECKPOINT] Middlewares e rotas carregados com sucesso.\n');
 
 // Inicialização do Express e do Servidor HTTP acoplado
@@ -101,7 +94,7 @@ const corsOptions = {
       return callback(null, true);
     }
     
-    logger.warn(`CORS bloqueou origem nao autorizada: ${origin}`);
+    logger.warn('CORS bloqueou origem não autorizada.');
     return callback(new Error('Origem bloqueada pelas diretrizes de segurança do CORS'));
   },
   credentials: true,
@@ -134,9 +127,11 @@ app.use(createCsrfOriginGuard(allowedOrigins));
 app.use(cors(corsOptions));
 // Sessão server-side usada para vincular o parâmetro state do OAuth ao navegador
 // que iniciou a autorização, prevenindo login CSRF via Google OAuth.
+const { OAuthSessionStore, sessionSecret } = require('./services/oauthSessionStore');
 app.use(session({
   name: 'bolha.sid',
-  secret: process.env.SESSION_SECRET || process.env.JWT_SECRET,
+  secret: sessionSecret(),
+  store: new OAuthSessionStore(),
   resave: false,
   saveUninitialized: false,
   cookie: {
@@ -192,14 +187,22 @@ app.use('/uploads', express.static('uploads'));
 // DECLARAÇÃO DO PROTOCOLO DE ROTAS
 // ============================================================
 app.use('/api/auth', authRoutes);
+// Conteúdo efêmero e notificações não devem ser reutilizados por caches HTTP.
+app.use(['/api/bubbles', '/api/notifications'], (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api/bubbles', bubbleRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/upload', uploadRoutes);
+// Bloqueia também os antigos caminhos de revisão de DM antes do router de moderação.
+app.use(['/api/messages', '/api/moderation/direct-messages', '/api/moderation/direct-message-reports'],
+  (_req, res) => res.status(410).json({ message: 'Mensagens privadas foram desativadas.' }));
 app.use('/api/moderation', moderationRoutes);
 app.use('/api/verification', verificationRoutes);
 app.use('/api/wallet', walletRoutes);
-app.use('/api/messages', directMessageRoutes);
+app.use('/api/recados', profileNoteRoutes);
 
 // Redirecionamentos estratégicos de compatibilidade para fluxos OAuth
 app.get('/auth/google', (req, res) => res.redirect('/api/auth/google'));
@@ -222,34 +225,39 @@ app.get('/health', (req, res) => {
 io.on('connection', (socket) => {
   // socket.userId é definido pelo socketAuthMiddleware (handshake autenticado).
   // Conexões sem token válido nunca chegam aqui.
-  logger.info(`Conexao WebSocket autenticada: ${socket.id} (usuario: ${socket.userId})`);
+  logger.info('Conexão WebSocket autenticada.');
 
   // Sala privada derivada EXCLUSIVAMENTE do usuário autenticado.
   // Nunca aceita userId arbitrário do cliente — anti-inscrição em sala alheia.
   socket.join(`user_${socket.userId}`);
-  logger.debug(`Canal privado de notificacoes ativado para Usuario ID: ${socket.userId}`);
+  socket.join(`session_${socket.authSessionId}`);
+  logger.debug('Canal privado de notificações ativado.');
 
   // Conecta o usuário à sala isolada da bolha em que ele está navegando (usuário já autenticado)
-  socket.on('join_bubble', (bubbleId) => {
-    if (!joinBubbleRoom(socket, bubbleId)) return;
-    logger.debug(`Canal de escuta ativado para Bolha ID: ${bubbleId} (usuario: ${socket.userId})`);
+  socket.on('join_bubble', async (bubbleId) => {
+    try {
+      if (!await joinBubbleRoom(socket, bubbleId)) return;
+      logger.debug('Canal da bolha ativado.');
+    } catch {
+      logger.warn('Não foi possível validar a sala da bolha.', { category: 'bubble_socket' });
+    }
   });
 
   // Remove o usuário da sala da bolha quando navega para outra página
   socket.on('leave_bubble', (bubbleId) => {
     if (!leaveBubbleRoom(socket, bubbleId)) return;
-    logger.debug(`Canal de escuta removido para Bolha ID: ${bubbleId} (usuario: ${socket.userId})`);
+    logger.debug('Canal da bolha removido.');
   });
 
   // Mantido por compatibilidade com o frontend: a sala é sempre a do usuário autenticado.
   // Qualquer userId enviado pelo cliente é ignorado — não há aceitação de ID arbitrário.
   socket.on('join_user_canvas', () => {
     socket.join(`user_${socket.userId}`);
-    logger.debug(`Canal de notificacoes re-validado para Usuario ID: ${socket.userId}`);
+    logger.debug('Canal de notificações revalidado.');
   });
 
   socket.on('disconnect', () => {
-    logger.info(`Conexao WebSocket encerrada: ${socket.id} (usuario: ${socket.userId})`);
+    logger.info('Conexão WebSocket encerrada.');
   });
 });
 
@@ -269,7 +277,6 @@ const LOCAL_TEST_HOST = process.env.NODE_ENV === 'test' && process.env.BOLHA_LOC
 let expiryWatchers;
 let reconnectInterval;
 let cleanupCronTask;
-let directMessageCleanupTask;
 let reconnectInProgress = false;
 let shuttingDown = false;
 
@@ -283,20 +290,20 @@ const startBackgroundServices = () => {
     cleanupCronTask = cron.schedule('0 3 * * *', async () => {
       logger.info('[CRON] Iniciando limpeza de uploads orfaos...');
       await cleanupOrphanFiles();
+      try {
+        await require('./services/ownedMedia').retryPendingMediaCleanup();
+      } catch {
+        logger.warn('Falha na repetição da limpeza de mídia registrada.', { category: 'media_cleanup' });
+      }
+      try {
+        await require('./services/profileInteractionHistory').retryProfileHistory();
+      } catch {
+        logger.warn('Falha ao recuperar histórico de interações do perfil.', { category: 'profile_history_retry' });
+      }
     });
     logger.info('[CRON] Agendador de limpeza de uploads configurado (diario, 03:00).');
   }
 
-  if (!directMessageCleanupTask) {
-    directMessageCleanupTask = cron.schedule('* * * * *', async () => {
-      try {
-        await expireDirectMessages();
-      } catch (error) {
-        logger.warn('Falha ao limpar mensagens diretas expiradas.', { category: 'direct_message_cleanup' });
-      }
-    });
-    logger.info('[CRON] Limpeza de mensagens diretas expiradas configurada (a cada minuto).');
-  }
 };
 
 // ============================================================
@@ -342,7 +349,7 @@ async function connectWithRetry(attempt = 1) {
     try {
       logger.error(`[DB] Falha na tentativa ${attempt}/${MAX_RETRIES} de conexao MongoDB`, errorDetails);
     } catch (logErr) {
-      process.stderr.write(`[CHECKPOINT] Logger Winston tambem falhou: ${logErr.message}\n`);
+      process.stderr.write('[CHECKPOINT] Falha no logger.\n');
     }
 
     if (attempt < MAX_RETRIES) {
@@ -375,7 +382,7 @@ async function connectWithRetry(attempt = 1) {
     try {
       logger.error(`[FATAL] Todas as ${MAX_RETRIES} tentativas de conexao MongoDB falharam. Mantendo aplicacao viva para debug.`);
     } catch (logErr) {
-      process.stderr.write(`[CHECKPOINT] Logger Winston tambem falhou: ${logErr.message}\n`);
+      process.stderr.write('[CHECKPOINT] Falha no logger.\n');
     }
 
     // Inicia o servidor HTTP mesmo sem banco para o health check responder
@@ -389,9 +396,8 @@ async function connectWithRetry(attempt = 1) {
     });
 
     server.on('error', (listenErr) => {
-      process.stderr.write(`[CHECKPOINT::FATAL] Erro ao iniciar servidor HTTP: ${listenErr.message}\n`);
-      process.stderr.write(`[CHECKPOINT::FATAL] Stack: ${listenErr.stack}\n`);
-      logger.error(`[FATAL] Erro ao iniciar servidor HTTP: ${listenErr.message}`, { stack: listenErr.stack });
+      process.stderr.write('[CHECKPOINT::FATAL] Erro ao iniciar servidor HTTP.\n');
+      logger.error('Falha ao iniciar servidor HTTP.');
       process.exit(1);
     });
 
@@ -409,7 +415,7 @@ async function connectWithRetry(attempt = 1) {
         process.stdout.write('[CHECKPOINT] Reconexao MongoDB bem-sucedida; servicos de fundo iniciados.\n');
         logger.info('[INFRA] MongoDB reconectado com sucesso apos modo degraded.');
       } catch (reconnectErr) {
-        process.stderr.write(`[CHECKPOINT] Reconexao periodica falhou: ${reconnectErr.message}\n`);
+        process.stderr.write('[CHECKPOINT] Reconexão periódica falhou.\n');
       } finally {
         reconnectInProgress = false;
       }
@@ -444,9 +450,8 @@ async function connectWithRetry(attempt = 1) {
 
   // Tratamento de erro no listen (ex: porta ocupada)
   server.on('error', (listenErr) => {
-    process.stderr.write(`[CHECKPOINT::FATAL] Erro ao iniciar servidor HTTP: ${listenErr.message}\n`);
-    process.stderr.write(`[CHECKPOINT::FATAL] Stack: ${listenErr.stack}\n`);
-    logger.error(`[FATAL] Erro ao iniciar servidor HTTP: ${listenErr.message}`, { stack: listenErr.stack });
+    process.stderr.write('[CHECKPOINT::FATAL] Erro ao iniciar servidor HTTP.\n');
+    logger.error('Falha ao iniciar servidor HTTP.');
     process.exit(1);
   });
 })();
@@ -455,47 +460,30 @@ async function connectWithRetry(attempt = 1) {
 // SISTEMA DE RESILIÊNCIA E GRACEFUL SHUTDOWN (Desligamento Limpo)
 // ============================================================
 
-// Captura exceções assíncronas que falharam fora das rotas comuns (Previne quebras silenciosas)
-process.on('unhandledRejection', (reason) => {
-  process.stderr.write(`[SERVER::unhandledRejection] Rejeicao assincrona nao tratada: ${reason instanceof Error ? reason.message : String(reason)}\n`);
-  logger.error('Rejeicao assincrona nao tratada capturada na raiz:', { reason: String(reason) });
-});
-
-const handleGracefulShutdown = (signal) => {
+const { registerShutdown } = require('./utils/fatalPolicy');
+let shutdownStarted = false;
+let shutdownExitCode = 0;
+const handleGracefulShutdown = (signal, exitCode = 0) => {
+  shutdownExitCode = Math.max(shutdownExitCode, exitCode);
+  if (shutdownStarted) return;
+  shutdownStarted = true;
   shuttingDown = true;
-  logger.info(`Sinal de encerramento [${signal}] recebido. Desligando com seguranca...`);
-
-  if (reconnectInterval) {
-    clearInterval(reconnectInterval);
-    reconnectInterval = undefined;
-  }
-  if (cleanupCronTask) {
-    cleanupCronTask.stop();
-    cleanupCronTask = undefined;
-  }
-  if (directMessageCleanupTask) {
-    directMessageCleanupTask.stop();
-    directMessageCleanupTask = undefined;
-  }
-  
-  // Limpa os processos cíclicos em background do monitor para liberar memória
-  if (expiryWatchers) {
-    if (expiryWatchers.interval) clearInterval(expiryWatchers.interval);
-  }
-
-  // Fecha as portas do servidor HTTP para novas conexões recebidas
-  server.close(async () => {
-    logger.info('[SERVER] Servidor HTTP encerrado.');
+  const timeout = setTimeout(() => process.exit(1), 10000);
+  if (reconnectInterval) clearInterval(reconnectInterval);
+  if (cleanupCronTask) cleanupCronTask.stop();
+  if (expiryWatchers?.interval) clearInterval(expiryWatchers.interval);
+  io.disconnectSockets(true);
+  io.close(async () => {
     try {
       await mongoose.connection.close();
-      logger.info('[INFRA] Conexao com MongoDB encerrada de forma limpa.');
-      process.exit(0);
-    } catch (err) {
-      logger.error('Falha ao encerrar conexao com MongoDB durante o shutdown:', { error: err.message });
-      process.exit(1);
+    } catch {
+      shutdownExitCode = 1;
     }
+    clearTimeout(timeout);
+    process.exit(shutdownExitCode);
   });
 };
+registerShutdown(handleGracefulShutdown);
 
 // Vincula os escutadores de encerramento do sistema operacional
 process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));

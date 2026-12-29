@@ -9,20 +9,20 @@
         "lint": "eslint .",
         "preview": "vite preview",
         "test:e2e": "node ../backend/scripts/runLocalE2E.cjs",
+        "test:smoke": "node ../backend/scripts/runLocalE2E.cjs core.spec.cjs",
         "test": "node --test src/utils/*.test.js"
     },
     "dependencies": {
         "@tanstack/react-query": "^5.101.0",
-        "axios": "^1.16.1",
+        "axios": "^1.23.0",
         "framer-motion": "^12.40.0",
         "lucide-react": "^1.16.0",
         "react": "^19.2.6",
         "react-dom": "^19.2.6",
         "react-intersection-observer": "^10.0.3",
-        "react-router-dom": "^7.15.1",
-
-        "socket.io-client": "^4.8.3",
-        "zod": "^4.4.3"
+        "react-router-dom": "^7.18.8",
+        "socket.io-client": "^4.8.4",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
@@ -36,8 +36,8 @@
         "eslint-plugin-react-hooks": "^7.1.1",
         "eslint-plugin-react-refresh": "^0.5.2",
         "globals": "^17.6.0",
-        "postcss": "^8.5.15",
+        "postcss": "^8.5.35",
         "tailwindcss": "^4.3.0",
-        "vite": "^8.0.12"
+        "vite": "^8.4.6"
     }
 }

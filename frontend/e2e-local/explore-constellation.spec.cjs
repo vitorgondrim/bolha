@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
@@ -7,7 +8,7 @@ async function capture(page, name) {
   if (process.env.BOLHA_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.BOLHA_SCREENSHOT_DIR, name + '.png') });
 }
 async function register(context, username) {
-  const response = await context.request.post(api + '/auth/register', {
+  const response = await registerFixture(context.request, api + '/auth/register', {
     headers: { Origin: web }, data: { username, email: username + '@example.test', password: 'BolhaLocal123' },
   });
   expect(response.status()).toBe(201);

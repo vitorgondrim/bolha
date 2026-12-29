@@ -1,11 +1,9 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
-const fs = require('node:fs');
 const path = require('node:path');
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
-const windowsSample = 'C:/Windows/Web/Wallpaper/ThemeC/img28.jpg';
-const photoPath = process.env.BOLHA_E2E_PHOTO_PATH || (fs.existsSync(windowsSample) ? windowsSample : null);
 const texts = {
   short: 'Uma ideia breve para conversar.',
   medium: 'A luz muda a maneira como percebemos a paisagem. '.repeat(3).trim(),
@@ -15,7 +13,7 @@ const texts = {
 test('foto de fundo e leitura ampliada preservam o texto e crescem com ele', async ({ page }) => {
   const username = `photo${String(Date.now()).slice(-8)}`;
   const headers = { Origin: web };
-  expect((await page.request.post(`${api}/auth/register`, {
+  expect((await registerFixture(page.request, `${api}/auth/register`, {
     headers, data: { username, email: `${username}@example.test`, password: 'BolhaLocal123' },
   })).status()).toBe(201);
   const created = await page.request.post(`${api}/bubbles`, {
@@ -23,7 +21,7 @@ test('foto de fundo e leitura ampliada preservam o texto e crescem com ele', asy
   });
   expect(created.status()).toBe(201);
   const id = (await created.json()).bubble._id;
-  const photo = photoPath ? 'data:image/jpeg;base64,' + fs.readFileSync(photoPath).toString('base64') : null;
+  const photo = null;
   const images = {};
   for (const [name, width, height] of [['landscape', 960, 540], ['portrait', 540, 960], ['square', 720, 720]]) {
     images[name] = await page.evaluate(async ({ photo, width, height }) => {

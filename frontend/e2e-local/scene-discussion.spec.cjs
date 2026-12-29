@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const { request } = require('@playwright/test');
@@ -6,7 +7,7 @@ const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
 
 async function register(page, username) {
-  const response = await page.request.post(`${api}/auth/register`, {
+  const response = await registerFixture(page.request, `${api}/auth/register`, {
     headers: { Origin: web },
     data: { username, email: `${username}@example.test`, password: 'BolhaLocal123' },
   });
@@ -24,7 +25,7 @@ async function createBubble(page, title = 'Bolha raiz de teste') {
 async function addCommentAs(page, username, bubbleId, text, parentCommentId = null) {
   const context = await request.newContext({ extraHTTPHeaders: { Origin: web } });
   try {
-    const registration = await context.post(`${api}/auth/register`, {
+    const registration = await registerFixture(context, `${api}/auth/register`, {
       data: { username, email: `${username}@example.test`, password: 'BolhaLocal123' },
     });
     expect(registration.status()).toBe(201);
@@ -51,8 +52,10 @@ async function expectNoHorizontalOverflow(page, width) {
 }
 
 async function pauseBubbleForPointer(page, button) {
-  const bounds = await button.boundingBox();
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  // The next reply may be below the viewport after navigating to a deeper context.
+  await button.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await page.mouse.move(0, 0);
+  await button.hover({ force: true });
   await expect(button.locator('xpath=..')).toHaveAttribute('data-motion-paused', 'true');
 }
 

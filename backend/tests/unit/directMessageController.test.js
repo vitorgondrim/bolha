@@ -2,6 +2,7 @@ const controller = require('../../src/controllers/directMessageController');
 const Conversation = require('../../src/models/DirectMessageConversation');
 const DirectMessage = require('../../src/models/DirectMessage');
 const AccessLog = require('../../src/models/DirectMessageAccessLog');
+const { DirectMessageReport } = require('../../src/models/DirectMessageReport');
 
 const CONVERSATION_ID = '507f1f77bcf86cd799439011';
 const ADMIN_ID = '507f1f77bcf86cd799439012';
@@ -40,8 +41,11 @@ const messageQuery = () => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe('direct message privacy controller', () => {
-  it('logs an admin read before loading unreported message content', async () => {
+  it('logs an admin read before loading reported message content', async () => {
     const steps = [];
+    vi.spyOn(DirectMessageReport, 'find').mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ message: message._id }]),
+    });
     vi.spyOn(Conversation, 'findById').mockReturnValue(adminPageQuery());
     vi.spyOn(AccessLog, 'create').mockImplementation(async (entry) => { steps.push(`audit:${entry.action}`); return entry; });
     vi.spyOn(DirectMessage, 'find').mockImplementation(() => { steps.push('read'); return messageQuery(); });
@@ -61,6 +65,9 @@ describe('direct message privacy controller', () => {
   });
 
   it('fails closed when audit persistence fails, without reading any messages', async () => {
+    vi.spyOn(DirectMessageReport, 'find').mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ message: message._id }]),
+    });
     vi.spyOn(Conversation, 'findById').mockReturnValue(adminPageQuery());
     vi.spyOn(AccessLog, 'create').mockRejectedValue(new Error('fake audit failure'));
     const read = vi.spyOn(DirectMessage, 'find');

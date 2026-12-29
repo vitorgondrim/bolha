@@ -11,6 +11,7 @@ const jwt = require('jsonwebtoken');
 const cookie = require('cookie');
 const User = require('../models/User');
 const logger = require('../utils/logger');
+const { activeSession } = require('../utils/accountSecurity');
 
 // Segue a mesma política de fallbacks do authMiddleware (testes usam fallback seguro)
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'test' ? 'test-secret-key' : null);
@@ -74,9 +75,9 @@ const socketAuthMiddleware = async (socket, next) => {
     }
 
     const user = await User.findById(decoded.id)
-      .select('_id username role email');
+      .select('_id username role email authProvider googleId emailVerifiedAt authVersion');
 
-    if (!user) {
+    if (!(await activeSession(user, decoded))) {
       const err = new Error('Sessão inválida. Usuário não encontrado.');
       err.code = 'SOCKET_AUTH_USER_NOT_FOUND';
       logger.warn('[SocketAuth] Conexão WebSocket rejeitada: usuário não encontrado', {
@@ -88,6 +89,21 @@ const socketAuthMiddleware = async (socket, next) => {
 
     socket.userId = user._id.toString();
     socket.user = user;
+    socket.authSessionId = decoded.sid;
+    socket.use(async (_packet, nextPacket) => {
+      try {
+        const current = await User.findById(decoded.id)
+          .select('_id authProvider googleId emailVerifiedAt authVersion').lean();
+        if (!(await activeSession(current, decoded)) || decoded.exp * 1000 <= Date.now()) {
+          socket.disconnect(true);
+          return nextPacket(new Error('Sessão encerrada.'));
+        }
+        return nextPacket();
+      } catch {
+        socket.disconnect(true);
+        return nextPacket(new Error('Sessão inválida.'));
+      }
+    });
 
     logger.debug('[SocketAuth] Autenticação WebSocket OK', {
       socketId: socket.id,

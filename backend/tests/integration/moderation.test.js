@@ -116,7 +116,9 @@ describe('Content reports and feed hiding', () => {
       .send({ status: 'resolved', reviewNote: 'Reviewed by the moderation team.' });
     expect(reviewResponse.status).toBe(200);
     expect(reviewResponse.body.report.status).toBe('resolved');
-    expect(reviewResponse.body.report.reviewedBy.toString()).toBe(admin.user._id.toString());
+    const saved = await ContentReport.findById(reportId).lean();
+    expect(saved.reviewedBy.toString()).toBe(admin.user._id.toString());
+    expect(reviewResponse.body.report).not.toHaveProperty('targetContent');
   });
 
   it('hides and restores reported bubbles without deleting them', async () => {
@@ -145,7 +147,9 @@ describe('Content reports and feed hiding', () => {
     expect((await request(app).get(`/api/bubbles/${bubble._id}`).set('Authorization', `Bearer ${reporter.token}`)).status).toBe(404);
     await request(app).get(`/api/bubbles/${bubble._id}`).expect(401);
     await request(app).get(`/api/bubbles/user/${author.user._id}`).expect(401);
-    await request(app).get(`/api/users/${author.user.username}`).expect(401);
+    const publicProfile = await request(app).get(`/api/users/${author.user.username}`).expect(200);
+    expect(publicProfile.body.activeBubbles).toHaveLength(0);
+    expect(publicProfile.body.user).not.toHaveProperty('email');
     expect((await request(app)
       .get(`/api/bubbles/user/${author.user._id}`)
       .set('Authorization', `Bearer ${reporter.token}`)).body.bubbles).toHaveLength(0);

@@ -8,10 +8,12 @@
 const Bubble = require('../models/Bubble');
 const Wallet = require('../models/Wallet');
 const logger = require('../utils/logger');
+const { receiptExpression } = require('./profileInteractionHistory');
 const { confirmedLifetimeGain } = require('../utils/lifetimeGain');
 const {
   MAX_REMAINING_LIFETIME_MS,
   withActiveCycle,
+  withLiveMutation,
 } = require('../utils/bubbleLifecycle');
 
 // ============================================================
@@ -120,7 +122,7 @@ const calculateVitality = async (bubble, save = true) => {
   bubble.lastOxygenDecayCheck = now;
 
   if (save && bubble._id) {
-    await Bubble.findByIdAndUpdate(bubble._id, {
+    await Bubble.updateOne({ _id: bubble._id, diedAt: null, expiresAt: currentExpiry }, {
       $set: {
         oxygenLevel: bubble.oxygenLevel,
         lastOxygenDecayCheck: now,
@@ -266,10 +268,10 @@ const injectOxygen = async ({
 
     // Barreira de segurança: só atualiza se a bolha estiver viva e
     // se o usuário ainda não soprou (quando addToSoprosArray=true).
-    const matchFilter = withActiveCycle({
+    const matchFilter = withLiveMutation({
       _id: bubbleId,
       expiresAt: { $gt: now },
-    }, now);
+    });
 
     // Um sopro não pode consumir saldo quando o contador já está no teto.
     if (source === 'sopro') {
@@ -327,6 +329,9 @@ const injectOxygen = async ({
                 { $literal: [userId] },
               ],
             },
+          }),
+          ...(source === 'sopro' && {
+            profileReceipts: receiptExpression('sopros', { actor: userId, id: userId }),
           }),
         },
       },
@@ -427,7 +432,7 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
 
     // Busca a bolha atual com suas filhas
     const currentBubble = await Bubble.findById(current.bubbleId)
-      .select('oxygenLevel maxOxygen depthLevel author hasLeaked parentBubble topicGroupId')
+      .select('oxygenLevel maxOxygen depthLevel author hasLeaked parentBubble topicGroupId expiresAt')
       .lean();
 
     if (!currentBubble) continue;
@@ -445,13 +450,11 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
         deathFilter.parentBubble = current.expectedParent;
       }
 
-      const deathClaim = await Bubble.updateOne(deathFilter, {
-        $set: {
-          oxygenLevel: 0,
-          diedAt,
-          expiresAt: diedAt,
-        }
-      });
+      // O relógio da retenção começa na expiração real, mesmo após o servidor dormir.
+      const deathTime = { $min: ['$expiresAt', diedAt] };
+      const deathClaim = await Bubble.updateOne(deathFilter, [{ $set: {
+        oxygenLevel: 0, diedAt: deathTime, expiresAt: deathTime,
+      } }], { updatePipeline: true });
       if (deathClaim.modifiedCount === 0) continue;
       result.dead.push(current.bubbleId);
 
@@ -459,17 +462,17 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
       if (io) {
         const deathPayload = {
           bubbleId: current.bubbleId,
-          diedAt,
+          diedAt: new Date(Math.min(currentBubble.expiresAt.getTime(), diedAt.getTime())),
           message: 'Esta bolha morreu por falta de conversa.',
         };
         io.to(current.bubbleId.toString()).emit('bubble_died', deathPayload);
       }
 
       // Busca as FILHAS desta bolha e adiciona na fila
-      const children = await Bubble.find({
+      const children = await Bubble.find(withActiveCycle({
         parentBubble: current.bubbleId,
         oxygenLevel: { $gt: 0 },
-      })
+      }))
         .select('_id oxygenLevel maxOxygen depthLevel topicGroupId commentsCount oxygenDecayRate')
         .lean();
 
@@ -486,7 +489,9 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
         const isSameTopic = currentBubble.topicGroupId &&
           String(child.topicGroupId) === String(currentBubble.topicGroupId);
         if (isSameTopic && nextTopicMother && String(child._id) !== String(nextTopicMother._id)) {
-          await Bubble.findByIdAndUpdate(child._id, {
+          await Bubble.findOneAndUpdate(withLiveMutation({
+            _id: child._id, parentBubble: current.bubbleId,
+          }), {
             $set: { parentBubble: nextTopicMother._id, depthLevel: 1 },
           });
           continue;
@@ -499,8 +504,6 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
         // Critério de promoção: oxigênio > 30% da capacidade
         if (oxygenRatio > OXYGEN.PROMOTION_MIN_RATIO) {
           // PROMOÇÃO: filha vira mãe independente
-          result.promoted.push(child._id);
-
           const promotionBonus = OXYGEN.INJECTION.PROMOTION;
           const newOxygen = Math.min(childMaxOxygen, childOxygen + promotionBonus);
 
@@ -510,7 +513,7 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
             ? new Date(Date.now() + (newOxygen / childDecayRate) * 60 * 60 * 1000)
             : new Date();
 
-          await Bubble.findByIdAndUpdate(child._id, {
+          const promoted = await Bubble.updateOne(withLiveMutation({ _id: child._id, parentBubble: current.bubbleId }), {
             $set: {
               parentBubble: null,
               parentBubbleAuthor: null,
@@ -535,6 +538,8 @@ const handleBubbleDeath = async (deadBubbleId, io = null, processedIds = new Set
               },
             },
           });
+          if (!promoted.modifiedCount) continue;
+          result.promoted.push(child._id);
 
           if (io) {
             io.to(child._id.toString()).emit('bubble_promoted', {

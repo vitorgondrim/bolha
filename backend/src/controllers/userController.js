@@ -1,16 +1,44 @@
 const User = require('../models/User');
 const mongoose = require('mongoose');
 const Bubble = require('../models/Bubble');
+const BubbleArchive = require('../models/BubbleArchive');
+const { withActiveCycle } = require('../utils/bubbleLifecycle');
 const Follow = require('../models/Follow');
 const UserBlock = require('../models/UserBlock');
 const Notification = require('../models/Notification');
 const { calculateBadges } = require('../utils/badgeUtils');
 const { resetDailySoprosIfNeeded } = require('../utils/soproUtils');
-const { formatUserResponse } = require('../utils/formatUserResponse');
+const { formatUserResponse, formatPublicUserResponse } = require('../utils/formatUserResponse');
 const { maskAnonymousBubbleAuthors } = require('../utils/bubblePrivacy');
 const { createNotification } = require('../services/notificationService');
 const { validateProfileUpdate } = require('../validations/profileValidation');
+const { safeReceivedProfileCounts } = require('../services/profileInteractionHistory');
 const logger = require('../utils/logger');
+
+// O contador geral inclui publicações anônimas. Em perfis de terceiros, conte
+// somente registros públicos atribuíveis, sem duplicar os já arquivados.
+async function publicBubbleCount(userId) {
+  const visible = { author: userId, isAnonymous: { $ne: true }, isHiddenByModeration: { $ne: true } };
+  const [live, archived] = await Promise.all([
+    Bubble.countDocuments(visible),
+    BubbleArchive.aggregate([
+      { $match: visible },
+      { $lookup: { from: Bubble.collection.name, localField: '_id', foreignField: '_id', as: 'source' } },
+      { $match: { source: { $size: 0 } } },
+      { $count: 'count' },
+    ]),
+  ]);
+  return live + (archived[0]?.count || 0);
+}
+
+async function profilePresentation(user, viewerId, hasLeakedBubble) {
+  if (String(user._id) === String(viewerId)) return { user: formatUserResponse(user, hasLeakedBubble), badges: calculateBadges(user) };
+  const count = await publicBubbleCount(user._id);
+  // O progresso numérico dos selos usa totais que incluem bolhas anônimas.
+  // Os níveis já conquistados continuam visíveis como conquistas do perfil.
+  const badges = calculateBadges(user).map(({ currentValue, ...badge }) => badge);
+  return { user: formatPublicUserResponse(user, count), badges };
+}
 
 const escapeSearchRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -46,12 +74,13 @@ exports.getOwnProfile = async (req, res, next) => {
     const user = await User.findById(req.user._id).select('-password');
     if (!user) return res.status(404).json({ message: 'Usuário não encontrado.' });
     await resetDailySoprosIfNeeded(user);
-    const activeBubbles = await Bubble.find({ author: req.user._id, expiresAt: { $gt: new Date() } }).select('-comments').sort({ expiresAt: 1 }).limit(50).lean();
+    const activeBubbles = await Bubble.find(withActiveCycle({ author: req.user._id })).select('-comments').sort({ expiresAt: 1 }).limit(50).lean();
     const badges = calculateBadges(user);
     const hasLeakedBubble = activeBubbles.some(b => b.hasLeaked === true);
     return res.json({
       user: {
         ...formatUserResponse(user, hasLeakedBubble),
+        receivedInteractions: await safeReceivedProfileCounts(user._id),
         canChangeUsername: user.authProvider === 'google' && user.usernameChangeUsed !== true,
       },
       activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user._id),
@@ -65,11 +94,15 @@ exports.updateProfile = async (req, res, next) => {
     // Long legacy themes may be kept verbatim, but cannot be introduced or edited.
     const hasLongThemes = Array.isArray(req.body?.commonThemes) && req.body.commonThemes
       .some(theme => typeof theme === 'string' && Array.from(theme.trim()).length > 15);
-    const legacyProfile = hasLongThemes
-      ? await User.findById(req.user._id).select('commonThemes').lean()
+    const needsProfile = hasLongThemes || Object.hasOwn(req.body || {}, 'featuredBadges');
+    const legacyProfile = needsProfile
+      ? await User.findById(req.user._id).select('commonThemes timesLeaked totalSoprosGiven totalBubblesCreated maxBubbleLifeMinutes').lean()
       : null;
-    if (hasLongThemes && !legacyProfile) return res.status(404).json({ message: 'Usuário não encontrado.' });
-    const validation = validateProfileUpdate(req.body, { existingThemes: legacyProfile?.commonThemes || [] });
+    if (needsProfile && !legacyProfile) return res.status(404).json({ message: 'Usuário não encontrado.' });
+    const validation = validateProfileUpdate(req.body, {
+      existingThemes: legacyProfile?.commonThemes || [],
+      unlockedBadgeIds: calculateBadges(legacyProfile).filter(badge => badge.tier !== 'Bloqueado').map(badge => badge.id),
+    });
     if (validation.error) return res.status(400).json({ message: validation.error });
 
     const updateData = { ...validation.data };
@@ -260,20 +293,23 @@ exports.getPublicProfile = async (req, res, next) => {
       author: user._id,
       isAnonymous: { $ne: true },
       expiresAt: { $gt: new Date() },
+      diedAt: null,
       ...(!canSeeHidden ? { isHiddenByModeration: { $ne: true } } : {}),
     };
-    const activeBubbles = await Bubble.find(bubbleQuery)
-      .select('-comments').sort({ expiresAt: 1 }).limit(50).lean();
-    const badges = calculateBadges(user);
+    // Visitantes usam os resumos públicos do Mapa; não recebem documentos completos.
+    const activeBubbles = req.user ? await Bubble.find(bubbleQuery)
+      .select('-comments').sort({ expiresAt: 1 }).limit(50).lean() : [];
     const hasLeakedBubble = activeBubbles.some(b => b.hasLeaked === true);
+    const presentation = await profilePresentation(user, req.user?._id, hasLeakedBubble);
     return res.json({
       user: {
-        ...formatUserResponse(user, hasLeakedBubble),
+        ...presentation.user,
+        receivedInteractions: await safeReceivedProfileCounts(user._id),
         isFollowing: !!isFollowingRelation,
         isBlocked: !!isBlocked,
       },
       activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user?._id),
-      badges,
+      badges: presentation.badges,
     });
   } catch (error) { return next(error); }
 };
@@ -293,16 +329,17 @@ exports.getPublicProfileById = async (req, res, next) => {
           author: user._id,
           isAnonymous: { $ne: true },
           expiresAt: { $gt: new Date() },
+          diedAt: null,
           ...(!canSeeHidden ? { isHiddenByModeration: { $ne: true } } : {}),
         };
         const activeBubbles = await Bubble.find(bubbleQuery)
           .select('-comments').sort({ expiresAt: 1 }).limit(50).lean();
-        const badges = calculateBadges(user);
         const hasLeakedBubble = activeBubbles.some(b => b.hasLeaked === true);
+        const presentation = await profilePresentation(user, req.user?._id, hasLeakedBubble);
         return res.json({
-          user: { ...formatUserResponse(user, hasLeakedBubble), isBlocked: !!isBlocked },
+          user: { ...presentation.user, receivedInteractions: await safeReceivedProfileCounts(user._id), isBlocked: !!isBlocked },
           activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user?._id),
-          badges,
+          badges: presentation.badges,
         });
     } catch (error) { return next(error); }
 };

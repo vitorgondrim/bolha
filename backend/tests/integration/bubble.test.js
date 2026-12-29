@@ -51,12 +51,11 @@ let bubbleId;
 // SUITE: Bubble Critical Flows (Create + Sopro Atomicity)
 // ============================================================
 describe('Bubble Integration Suite', () => {
-  describe('Bubble TTL index', () => {
-    it('should target bubbles with exactly zero oxygen', () => {
-      const ttlIndex = Bubble.schema.indexes().find(([, options]) => options.expireAfterSeconds === 604800);
-
-      expect(ttlIndex).toBeDefined();
-      expect(ttlIndex[1].partialFilterExpression).toEqual({ oxygenLevel: 0 });
+  describe('Bubble retention indexes', () => {
+    it('should use a non-TTL index for controlled cleanup after death', () => {
+      const indexes = Bubble.schema.indexes();
+      expect(indexes.some(([keys]) => keys.diedAt === 1 && keys.expiresAt === 1)).toBe(true);
+      expect(indexes.some(([, options]) => options.expireAfterSeconds !== undefined)).toBe(false);
     });
   });
 
@@ -710,7 +709,7 @@ describe('Bubble Integration Suite', () => {
         .get('/api/bubbles/following')
         .set('Authorization', `Bearer ${viewer.token}`);
       const followingAnonymousBubble = followingFeed.body.bubbles.find((bubble) => bubble._id === String(anonymousBubble._id));
-      expect(followingAnonymousBubble.author).toEqual({ username: 'Anônimo' });
+      expect(followingAnonymousBubble).toBeUndefined();
 
       const leakedFeed = await request(app)
         .get('/api/bubbles/leaked')
@@ -752,16 +751,12 @@ describe('Bubble Integration Suite', () => {
           content: 'The create response should keep the author anonymous.',
           isAnonymous: true,
         });
-      expect(createdAnonymousBubble.status).toBe(201);
-      expect(createdAnonymousBubble.body.bubble.author).toEqual({
-        _id: String(owner.user._id),
-        username: 'Anônimo',
-      });
+      expect(createdAnonymousBubble.status).toBe(422);
     });
   });
 
   describe('Google email normalization', () => {
-    it('should link a Google alias to the normalized local email', async () => {
+    it('should reject linking a Google alias to an existing normalized local email', async () => {
       const { user } = await createTestUser({
         username: 'google_email_link',
         email: 'a@gmail.com',
@@ -800,10 +795,10 @@ describe('Bubble Integration Suite', () => {
           .query({ code: 'test-oauth-code', state });
 
         expect(response.status).toBe(302);
-        expect(response.headers.location).toContain('/auth/google/success');
+        expect(response.headers.location).toContain('google_account_collision');
 
         const linkedUser = await User.findById(user._id);
-        expect(linkedUser.googleId).toBe('google-email-link-id');
+        expect(linkedUser.googleId).toBeUndefined();
         expect(linkedUser.email).toBe('a@gmail.com');
         expect(linkedUser.authProvider).toBe('local');
       } finally {
@@ -926,7 +921,7 @@ describe('Bubble Integration Suite', () => {
         .set('Cookie', rotatedRefreshCookie);
       expect(rotatedTokenAfterReplay.status).toBe(401);
 
-      const session = await RefreshSession.findOne({ user: user._id }).lean();
+      const session = await RefreshSession.findOne({ user: user._id, revokedAt: { $ne: null } }).lean();
       expect(session.revokedAt).toBeInstanceOf(Date);
     });
   });
@@ -935,7 +930,6 @@ describe('Bubble Integration Suite', () => {
     it('should return the same sanitized user shape from both profile endpoints', async () => {
       const { token } = await createTestUser({
         username: 'profile_format',
-        googleId: 'google-profile-id',
         lastSoproReset: new Date(),
       });
 
@@ -1143,12 +1137,13 @@ describe('Bubble Integration Suite', () => {
 
     it('should parse multipart fields and attach uploaded media', async () => {
       const { token } = await createTestUser({ username: 'author_multipart' });
-      const originalUploadStream = cloudinary.uploader.upload_stream;
-      cloudinary.uploader.upload_stream = (_options, callback) => ({
-        end: () => callback(null, {
-          secure_url: 'https://res.cloudinary.com/test/image/upload/bubbles/test.png',
-          public_id: 'bubbles/test',
-        }),
+      const mediaProvider = require('../../src/services/mediaProvider');
+      const originalUpload = mediaProvider.upload;
+      const originalCloudName = cloudinary.config().cloud_name;
+      cloudinary.config({ cloud_name: 'test' });
+      mediaProvider.upload = async (_buffer, publicId) => ({
+        secure_url: `https://res.cloudinary.com/test/image/upload/${publicId}.png`,
+        public_id: publicId, asset_id: 'fixture-asset-id', resource_type: 'image', type: 'upload', format: 'png',
       });
 
       let response;
@@ -1164,13 +1159,14 @@ describe('Bubble Integration Suite', () => {
             contentType: 'image/png',
           });
       } finally {
-        cloudinary.uploader.upload_stream = originalUploadStream;
+        mediaProvider.upload = originalUpload;
+        cloudinary.config({ cloud_name: originalCloudName });
       }
 
       expect(response.status).toBe(201);
       expect(response.body.bubble.title).toBe('Bolha Multipart');
       expect(response.body.bubble.mediaUrl)
-        .toBe('https://res.cloudinary.com/test/image/upload/bubbles/test.png');
+        .toMatch(/^https:\/\/res\.cloudinary\.com\/test\/image\/upload\/bolha\/media\/.+\.png$/);
       expect(response.body.bubble.mediaType).toBe('image');
     });
   });

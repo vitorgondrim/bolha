@@ -11,6 +11,8 @@ const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const jwt = require('jsonwebtoken');
 const User = require('../src/models/User');
+const RefreshSession = require('../src/models/RefreshSession');
+const crypto = require('crypto');
 
 // ─── Global mongo instance (per file) ────────────────────────
 let mongoServer;
@@ -25,6 +27,7 @@ async function startMemoryServer() {
   const uri = mongoServer.getUri('bolha_test');
   await mongoose.connect(uri);
   await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
+  return mongoServer;
 }
 
 /**
@@ -95,14 +98,22 @@ async function createTestUser(overrides = {}) {
     username: overrides.username || `tuser_${suffix}`,
     email: overrides.email || `test_${suffix}@example.com`,
     password: 'password123',
+    emailVerifiedAt: new Date(),
     ...overrides,
   };
 
   const user = await User.create(userData);
 
-  const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1h' });
+  const token = await createTestSession(user, JWT_SECRET);
 
   return { user: user.toObject(), token };
+}
+
+async function createTestSession(user, secret = JWT_SECRET) {
+  const sid = crypto.randomBytes(32).toString('hex');
+  await RefreshSession.create({ user: user._id, sessionId: sid, currentTokenId: 'test',
+    currentTokenHash: '0'.repeat(64), expiresAt: new Date(Date.now() + 3600000) });
+  return jwt.sign({ id: user._id, type: 'access', av: user.authVersion ?? 0, sid }, secret, { expiresIn: '1h' });
 }
 
 module.exports = {
@@ -111,4 +122,5 @@ module.exports = {
   clearDatabase,
   createApp,
   createTestUser,
+  createTestSession,
 };

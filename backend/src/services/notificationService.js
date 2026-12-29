@@ -8,7 +8,7 @@
 
 const Notification = require('../models/Notification');
 const logger = require('../utils/logger');
-const { formatNotificationForViewer } = require('../utils/notificationPrivacy');
+const { formatNotificationsForSocket } = require('../utils/notificationPrivacy');
 
 /**
  * Cria uma notificação e a emite via Socket.io em tempo real.
@@ -35,7 +35,8 @@ const createNotification = async (io, data) => {
     });
 
     if (io) {
-      io.to(`user_${data.recipient}`).emit('new_notification', formatNotificationForViewer(notification));
+      const [payload] = await formatNotificationsForSocket([notification]);
+      io.to(`user_${data.recipient}`).emit('new_notification', payload);
     }
 
     return notification;
@@ -75,9 +76,10 @@ const createNotificationsBulk = async (io, alerts) => {
     const result = await Notification.insertMany(notificationDocs, { ordered: false });
 
     if (io) {
-      for (const notif of result) {
+      const payloads = await formatNotificationsForSocket(result);
+      for (const [index, notif] of result.entries()) {
         try {
-          io.to(`user_${notif.recipient}`).emit('new_notification', formatNotificationForViewer(notif));
+          io.to(`user_${notif.recipient}`).emit('new_notification', payloads[index]);
         } catch (emitErr) {
           logger.warn('[NotificationService] Falha ao emitir notificação via Socket:', {
             notificationId: notif._id,

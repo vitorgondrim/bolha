@@ -16,6 +16,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const { googleAuth, googleCallback } = require('../../src/controllers/authController');
+const { OAuthSessionStore } = require('../../src/services/oauthSessionStore');
 
 const {
   startMemoryServer,
@@ -53,6 +54,7 @@ const createTestApp = () => {
     session({
       name: 'bolha.sid',
       secret: process.env.SESSION_SECRET || process.env.JWT_SECRET,
+      store: new OAuthSessionStore(),
       resave: false,
       saveUninitialized: false,
       cookie: { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 15 * 60 * 1000 },
@@ -128,5 +130,24 @@ describe('OAuth Google — parâmetro state (anti-CSRF login)', () => {
     const second = await agent.get('/auth/google/callback').query({ code: 'c2', state });
     expect(second.status).toBe(302);
     expect(second.headers.location).toContain('error=invalid_oauth_state');
+  });
+
+  it('aceita o callback em outra instância e consome o state uma única vez', async () => {
+    const start = await require('supertest')(createTestApp()).get('/auth/google');
+    const state = getStateFromRedirect(start);
+    const cookie = start.headers['set-cookie'][0].split(';')[0];
+    const secondApp = createTestApp();
+    const responses = await Promise.all([1, 2].map(() =>
+      require('supertest')(secondApp).get('/auth/google/callback').set('Cookie', cookie).query({ code: 'fixture', state })
+    ));
+    expect(responses.filter(r => r.headers.location.includes('invalid_oauth_state'))).toHaveLength(1);
+  });
+
+  it('recusa state expirado mesmo antes da remoção pelo TTL', async () => {
+    const start = await agent.get('/auth/google');
+    const state = getStateFromRedirect(start);
+    await require('mongoose').connection.db.collection('oauth_states').updateMany({}, { $set: { expiresAt: new Date(0) } });
+    const result = await agent.get('/auth/google/callback').query({ code: 'fixture', state });
+    expect(result.headers.location).toContain('invalid_oauth_state');
   });
 });

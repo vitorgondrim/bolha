@@ -22,7 +22,7 @@ exports.getNotifications = async (req, res, next) => {
     // Sênior: Uso de .lean() para transformar o retorno em objetos JS puros.
     const notifications = await Notification.find(query)
       .populate('sender', 'username')     
-      .populate('bubbleId', 'title subject content expiresAt isAnonymous') // Sênior: Traz isAnonymous para validar regras de exibição na UI
+      .populate('bubbleId', 'title subject expiresAt diedAt isAnonymous')
       .sort({ createdAt: -1 })            
       .skip(skip)
       .limit(limit)

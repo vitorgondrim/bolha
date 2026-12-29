@@ -12,6 +12,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useState, useRef, useId } from 'react';
+import { useLiveBubbles } from '../hooks/useLiveBubbles';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { IS_LEAN_MODE } from '../config/experienceMode';
 import { isFeatureAvailable } from '../config/temporaryFeatures';
@@ -20,11 +21,15 @@ import useToast from '../hooks/useToast';
 import BubbleHUD from '../components/BubbleHUD';
 import HierarchyIndicator from '../components/HierarchyIndicator';
 import VerifiedBadge from '../components/VerifiedBadge';
+import ProfileBadge from '../components/ProfileBadge';
+import ProfileMobileSphere from '../components/ProfileMobileSphere';
+import ProfileNotesOrb from '../components/ProfileNotesOrb';
 import api from '../services/api';
 import { Pencil, Wind, Droplets, TrendingUp, Medal, Users, UserRoundCheck, Heart, MessageCircle } from 'lucide-react';
 import { getCommonProfileThemeKeys, normalizeProfileTheme } from '../utils/bubbleCategories';
 import { PROFILE_THEME_MAX_LENGTH, profileThemeLength, SHORT_PROFILE_THEME_OPTIONS } from '../utils/profileThemes';
 import '../styles/profile-sphere.css';
+import '../styles/profile-refinements.css';
 
 const TABS = [
   { id: 'soprando', name: 'Ativas' },
@@ -77,6 +82,8 @@ export default function Profile() {
   const [editCoverModal, setEditCoverModal] = useState(false);
   const [bioText, setBioText] = useState('');
   const [usernameText, setUsernameText] = useState('');
+  const [displayNameText, setDisplayNameText] = useState('');
+  const [featuredSelection, setFeaturedSelection] = useState([]);
   const [commonThemes, setCommonThemes] = useState([]);
   const [customThemeInput, setCustomThemeInput] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -86,7 +93,10 @@ export default function Profile() {
   const mobileBadgesRef = useRef(null);
   const desktopThemesRef = useRef(null);
   const coverInputRef = useRef(null);
-  const [profileBubbles, setProfileBubbles] = useState([]);
+  const [cachedProfileBubbles, setProfileBubbles] = useState([]);
+  const profileBubbles = useLiveBubbles(cachedProfileBubbles);
+  const cachedActiveBubbles = useMemo(() => profileData?.activeBubbles || [], [profileData]);
+  const activeBubbles = useLiveBubbles(cachedActiveBubbles);
   const [expiredBubbleCount, setExpiredBubbleCount] = useState(null);
   const [loadingBubbles, setLoadingBubbles] = useState(false);
   const [bubblesError, setBubblesError] = useState(null);
@@ -137,7 +147,7 @@ export default function Profile() {
   }, [username]);
 
     const fetchProfileBubbles = useCallback(async () => {
-    if (!profileData?.user?._id) return;
+    if (!currentUser || !profileData?.user?._id) return;
     setLoadingBubbles(true);
     setBubblesError(null);
     try {
@@ -151,7 +161,7 @@ export default function Profile() {
       setLoadingBubbles(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileData?.user?._id]);
+  }, [profileData?.user?._id, currentUser]);
 
   useEffect(() => { fetchProfileBubbles(); }, [fetchProfileBubbles]);
 
@@ -226,15 +236,20 @@ export default function Profile() {
     setSavingProfile(true);
     try {
       const changes = { bio: bioText };
+      if (displayNameText.trim() !== (profileData?.user?.displayName || '')) changes.displayName = displayNameText.trim();
+      const currentSelection = Array.isArray(profileData?.user?.featuredBadges)
+        ? profileData.user.featuredBadges.filter(id => (profileData.badges || []).some(b => b.id === id && b.tier !== 'Bloqueado'))
+        : (profileData?.badges || []).filter(b => b.tier !== 'Bloqueado').slice(0, 3).map(b => b.id);
+      if (JSON.stringify(featuredSelection) !== JSON.stringify(currentSelection)) changes.featuredBadges = featuredSelection;
       if (JSON.stringify(commonThemes) !== JSON.stringify(profileThemes)) changes.commonThemes = commonThemes;
       if (changingUsername) changes.username = nextUsername;
       const res = await api.patch('/users/update', changes);
       const savedThemes = Array.isArray(res.data.user?.commonThemes) ? res.data.user.commonThemes : commonThemes;
       const savedUsername = res.data.user?.username || profileData?.user?.username;
       setUsernameText(savedUsername);
-      setProfileData((prev) => ({ ...prev, user: { ...prev.user, username: savedUsername, canChangeUsername: res.data.user?.canChangeUsername === true, bio: bioText, commonThemes: savedThemes } }));
+      setProfileData((prev) => ({ ...prev, user: { ...prev.user, ...res.data.user, username: savedUsername, commonThemes: savedThemes } }));
       setEditProfileModal(false);
-      const updatedUser = { ...currentUser, username: savedUsername, canChangeUsername: res.data.user?.canChangeUsername === true, bio: bioText, commonThemes: savedThemes };
+      const updatedUser = { ...currentUser, ...res.data.user, username: savedUsername, commonThemes: savedThemes };
       localStorage.setItem('@Bolha:user', JSON.stringify(updatedUser));
       if (refreshUser) await refreshUser();
       if (changingUsername && username) navigate(`/profile/${savedUsername}`, { replace: true });
@@ -354,18 +369,31 @@ export default function Profile() {
     );
   }
 
-        const { user, activeBubbles, badges } = profileData;
+        const { user, badges } = profileData;
   const visibleBadges = (badges || []).filter((badge) => badge.tier !== 'Bloqueado');
+  const featuredBadges = Array.isArray(user.featuredBadges)
+    ? user.featuredBadges.map(id => visibleBadges.find(badge => badge.id === id)).filter(Boolean)
+    : visibleBadges.slice(0, 3);
   const coverImage = user?.coverUrl || null;
   const avatarImage = user?.avatarUrl || null;
   const displayName = typeof user?.displayName === 'string' && user.displayName.trim() ? user.displayName.trim() : user.username;
-  const shortDesktopThemes = profileThemes.filter(theme => profileThemeLength(theme) <= PROFILE_THEME_MAX_LENGTH).slice(0, 3);
+  const shortDesktopThemes = profileThemes.filter(theme => profileThemeLength(theme) <= PROFILE_THEME_MAX_LENGTH).slice(0, 4);
   const hasMoreDesktopThemes = profileThemes.length > shortDesktopThemes.length;
+  const openEditor = () => {
+    setBioText(user.bio || ''); setUsernameText(user.username || ''); setDisplayNameText(user.displayName || '');
+    setFeaturedSelection(featuredBadges.map(badge => badge.id));
+    setCommonThemes(profileThemes); setCustomThemeInput(''); setEditProfileModal(true);
+  };
+  const received = user.receivedInteractions;
 
     return (
     <BubbleHUD mapNavigation>
       <div ref={profileTopRef} className="profile-page mx-auto w-full max-w-5xl pb-32 space-y-6">
+        <ProfileMobileSphere user={user} displayName={displayName} themes={profileThemes} badges={featuredBadges} allBadges={visibleBadges} BubbleIcon={ProfileBubbleIcon}
+          isMyProfile={isMyProfile} onEdit={openEditor} onFollow={handleFollowToggle} onBlock={handleBlockToggle}
+          followUpdating={followUpdating} blockUpdating={blockUpdating} isFollowing={isFollowing} isVisitor={!currentUser} />
         <section className="profile-sphere" aria-label="Perfil">
+          <ProfileNotesOrb username={user.username} />
           <div className="profile-sphere__film" aria-hidden="true">
             {coverImage && <img src={coverImage} alt="" className="profile-sphere__cover" />}
           </div>
@@ -381,9 +409,10 @@ export default function Profile() {
           <div className="profile-sphere__details">
             {user.bio && <p className="profile-sphere__bio">{user.bio}</p>}
             <div className="profile-sphere__received" aria-label="Interações recebidas">
-              {[[Heart, 'Curtidas recebidas'], [Wind, 'Sopros recebidos'], [MessageCircle, 'Comentários recebidos']].map(([Icon, label]) => {
-                const description = `${label}: contagem histórica será disponibilizada depois`;
-                return <span key={label} role="img" aria-label={description} title={description}><Icon size={17} aria-hidden="true" /><span aria-hidden="true">—</span></span>;
+              {[[Heart, 'Curtidas recebidas', 'likes'], [Wind, 'Sopros recebidos', 'sopros'], [MessageCircle, 'Comentários recebidos', 'comments']].map(([Icon, label, key]) => {
+                const count = received?.[key];
+                const description = Number.isFinite(count) ? `${label}: ${count} desde a ativação do histórico` : `${label}: histórico indisponível`;
+                return <span key={label} role="img" aria-label={description} title={description}><Icon size={17} aria-hidden="true" /><span aria-hidden="true">{Number.isFinite(count) ? count : '—'}</span></span>;
               })}
             </div>
             <div className="profile-sphere__cluster">
@@ -411,9 +440,7 @@ export default function Profile() {
             </div>
             <p className="profile-sphere__since">Membro desde {new Date(user.createdAt).toLocaleDateString('pt-BR')}</p>
             <div className="profile-sphere__actions">
-              {isMyProfile ? <button type="button" onClick={() => {
-                setBioText(user.bio || ''); setCommonThemes(profileThemes); setCustomThemeInput(''); setEditProfileModal(true);
-              }}><Pencil size={15} aria-hidden="true" /> Editar perfil</button> : <>
+              {isMyProfile ? <button type="button" onClick={openEditor}><Pencil size={15} aria-hidden="true" /> Editar perfil</button> : currentUser && <>
                 <button type="button" onClick={handleFollowToggle} disabled={followUpdating}>{followUpdating ? 'Atualizando...' : isFollowing ? 'Seguindo' : 'Seguir'}</button>
                 <button type="button" onClick={handleBlockToggle} disabled={blockUpdating}>{blockUpdating ? 'Atualizando...' : user.isBlocked ? 'Mostrar no feed' : 'Ocultar do feed'}</button>
               </>}
@@ -427,7 +454,7 @@ export default function Profile() {
             {visibleBadges.length > 0 && <div className="profile-sphere__mobile-badges">
               <button className="profile-sphere__badges-trigger" type="button" onClick={() => mobileBadgesRef.current?.showModal()}><Medal size={20} aria-hidden="true" /> Conquistas <small>{visibleBadges.length}</small></button>
               <div className="profile-sphere__badge-symbols">
-                {visibleBadges.map(badge => <span key={badge.id} role="img" tabIndex={0} title={`${badge.name} · ${badge.tier}`} data-label={`${badge.name} · ${badge.tier}`} aria-label={`${badge.name} · ${badge.tier}`}>{BADGE_ICONS[badge.id] || '🏅'}</span>)}
+                {featuredBadges.map(badge => <ProfileBadge key={badge.id} badge={badge} />)}
               </div>
               <dialog ref={mobileBadgesRef} aria-label="Conquistas">
                 <h2>Conquistas</h2>
@@ -742,6 +769,13 @@ export default function Profile() {
                 </div>
               )}
               <div>
+                <label htmlFor="profile-display-name" className="block text-xs uppercase tracking-wider text-slate-400 mb-1">Nome de exibição</label>
+                <input id="profile-display-name" value={displayNameText} autoComplete="name" placeholder="Como quer ser chamado?"
+                  onChange={event => { if (Array.from(event.target.value).length <= 40) setDisplayNameText(event.target.value); }}
+                  className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2 text-white text-sm outline-none focus:border-[#7c3aed]" />
+                <p className="text-xs text-slate-400 mt-1">Até 40 caracteres. Se vazio, aparece seu @usuário.</p>
+              </div>
+              <div>
                 <label className="block text-xs uppercase tracking-wider text-slate-400 mb-1">📝 Bio</label>
                 <textarea value={bioText} onChange={(e) => setBioText(e.target.value.slice(0, 150))} maxLength={150} rows={3} placeholder="Conte algo sobre você..." className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2 text-white text-sm placeholder-slate-500 outline-none focus:border-[#7c3aed] resize-none" />
                 <div className="text-right text-[10px] text-slate-500 mt-1">{bioText.length}/150</div>
@@ -807,6 +841,26 @@ export default function Profile() {
                   {commonThemes.length === 0 ? 'Nenhum tema selecionado.' : `${commonThemes.length} de 4 temas selecionados.`}
                   {![0, 3, 4].includes(commonThemes.length) && ' Selecione 3 ou 4, ou limpe todos.'}
                 </p>
+              </fieldset>
+              <fieldset className="space-y-3 rounded-2xl border border-slate-700 p-4">
+                <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-300">Conquistas em destaque</legend>
+                <p className="text-xs text-slate-400">Escolha até 3 conquistas desbloqueadas e ajuste a ordem.</p>
+                {visibleBadges.length === 0 && <p className="text-sm text-slate-400">Nenhuma conquista desbloqueada ainda.</p>}
+                {visibleBadges.map(badge => <label key={badge.id} className="flex items-center gap-2 text-sm text-slate-200">
+                  <input type="checkbox" checked={featuredSelection.includes(badge.id)}
+                    disabled={featuredSelection.length >= 3 && !featuredSelection.includes(badge.id)}
+                    onChange={() => setFeaturedSelection(previous => previous.includes(badge.id) ? previous.filter(id => id !== badge.id) : [...previous, badge.id].slice(0, 3))} />
+                  <ProfileBadge badge={badge} /> {badge.name} · {badge.tier}
+                </label>)}
+                <ol className="space-y-1 text-sm text-slate-200" aria-label="Ordem das conquistas">
+                  {featuredSelection.map((id, index) => <li key={id} className="flex items-center justify-between gap-2">
+                    <span>{index + 1}. {visibleBadges.find(badge => badge.id === id)?.name}</span>
+                    <button type="button" disabled={index === 0} aria-label={`Mover ${visibleBadges.find(badge => badge.id === id)?.name} para cima`}
+                      className="min-h-10 px-3 disabled:opacity-40" onClick={() => setFeaturedSelection(previous => {
+                        const next = [...previous]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next;
+                      })}>↑</button>
+                  </li>)}
+                </ol>
               </fieldset>
             </div>
             <div className="flex gap-3 mt-6">

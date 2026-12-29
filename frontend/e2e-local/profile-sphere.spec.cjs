@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
@@ -33,14 +34,14 @@ test('perfil esférico desktop e perfil móvel preservado pelo HUD', async ({ br
   const context = await browser.newContext();
   try {
     const username = 'esferalocal' + String(Date.now()).slice(-6);
-    const response = await context.request.post(api + '/auth/register', {
+    const response = await registerFixture(context.request, api + '/auth/register', {
       headers: { Origin: web }, data: { username, email: username + '@example.test', password: 'BolhaLocal123' },
     });
     expect(response.status()).toBe(201);
     const other = await browser.newContext();
     const otherName = username + 'b';
     try {
-      const registered = await other.request.post(api + '/auth/register', {
+      const registered = await registerFixture(other.request, api + '/auth/register', {
         headers: { Origin: web }, data: { username: otherName, email: otherName + '@example.test', password: 'BolhaLocal123' },
       });
       expect(registered.status()).toBe(201);
@@ -65,36 +66,37 @@ test('perfil esférico desktop e perfil móvel preservado pelo HUD', async ({ br
       await page.getByRole('menuitem', { name: 'Perfil' }).click();
       await expect(page).toHaveURL(/\/profile/);
       if (width < 768) {
-        await expect(page.locator('.profile-sphere')).toBeVisible();
+        const mobile = page.locator('.profile-mobile-spheres');
+        await expect(mobile).toBeVisible();
+        await expect(page.locator('.profile-sphere')).toBeHidden();
         await expect(page.locator('.profile-hero')).toBeHidden();
         await expect(page.locator('.profile-conversations')).toBeHidden();
         await expect(page.locator('.profile-activity')).toBeHidden();
         await expect(page.locator('.app-topbar')).toHaveCount(0);
-        await expect(page.locator('.profile-sphere').getByText(shortBio)).toBeVisible();
-        const circle = await page.locator('.profile-sphere__film').boundingBox();
+        await expect(mobile.getByText(shortBio)).toBeVisible();
+        const circle = await mobile.locator('.profile-mobile-spheres__identity').boundingBox();
         expect(Math.abs(circle.width - circle.height)).toBeLessThan(2);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         if (process.env.BOLHA_SCREENSHOT_DIR) await page.screenshot({ fullPage: true, path: path.join(process.env.BOLHA_SCREENSHOT_DIR, 'profile-mobile-normal-' + width + '.png') });
         maximum = true;
         await page.reload();
-        await expect(page.locator('.profile-sphere').getByText(bio.trim())).toBeVisible();
-        const placement = await page.locator('.profile-sphere').evaluate(sphere => {
-          const film = sphere.querySelector('.profile-sphere__film').getBoundingClientRect();
-          const identity = sphere.querySelector('.profile-sphere__identity').getBoundingClientRect();
-          const cluster = sphere.querySelector('.profile-sphere__cluster').getBoundingClientRect();
-          return identity.top < film.bottom && cluster.top >= film.bottom - 2;
+        await expect(mobile.getByText(bio.trim())).toBeVisible();
+        const placement = await mobile.evaluate(sphere => {
+          const identity = sphere.querySelector('.profile-mobile-spheres__identity').getBoundingClientRect();
+          const cluster = sphere.querySelector('.profile-mobile-spheres__satellites').getBoundingClientRect();
+          return Math.abs(identity.width - identity.height) < 2 && cluster.top >= identity.bottom - 2;
         });
         expect(placement).toBe(true);
         if (process.env.BOLHA_SCREENSHOT_DIR) await page.screenshot({ fullPage: true, path: path.join(process.env.BOLHA_SCREENSHOT_DIR, 'profile-mobile-maximum-' + width + '.png') });
-        await page.getByRole('button', { name: /Conquistas/ }).click();
+        await mobile.getByRole('button', { name: 'Ver todas' }).click();
         await expect(page.getByRole('dialog', { name: 'Conquistas' })).toContainText('Sobrevivente');
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'Conquistas' })).toBeHidden();
-        await expect(page.locator('.profile-sphere__themes')).toContainText('Habbo');
+        await expect(mobile.locator('.profile-mobile-spheres__themes')).toContainText('Habbo');
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         if (width === 390) {
           await page.goto(web + '/profile/' + otherName);
-          await expect(page.locator('.profile-sphere').getByRole('button', { name: 'Seguir', exact: true })).toBeVisible();
+          await expect(mobile.getByRole('button', { name: 'Seguir', exact: true })).toBeVisible();
           await expect(page.getByRole('button', { name: 'Editar perfil' })).toHaveCount(0);
           await page.goto(web + '/profile');
           await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeVisible();
@@ -155,13 +157,11 @@ test('perfil esférico desktop e perfil móvel preservado pelo HUD', async ({ br
         expect(maximumFits).toBe(true);
         expect(await page.locator('.profile-sphere').evaluate(textFitsSphere)).toBe(true);
         if (process.env.BOLHA_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.BOLHA_SCREENSHOT_DIR, 'profile-desktop-positioned-max-' + width + '.png') });
-        await expect(page.locator('.profile-sphere__badge-symbols [role="img"]')).toHaveCount(4);
+        await expect(page.locator('.profile-sphere__badge-symbols [role="img"]')).toHaveCount(3);
         await page.locator('.profile-sphere__badge-symbols [role="img"]').last().hover();
-        await expect(page.locator('.profile-sphere__badge-symbols [role="img"]').last()).toHaveAccessibleName('Sobrevivente · Ouro');
+        await expect(page.locator('.profile-sphere__badge-symbols [role="img"]').last()).toHaveAccessibleName('O estouro · Ouro');
         await page.mouse.move(0, 0);
-        await page.getByRole('button', { name: 'Ver todos (4)' }).click();
-        await expect(page.getByRole('dialog', { name: 'Todos os temas' })).toContainText('Habbo');
-        await page.getByRole('dialog', { name: 'Todos os temas' }).getByRole('button', { name: 'Fechar' }).click();
+        await expect(page.locator('.profile-sphere__desktop-themes')).toContainText('Habbo');
         legacy = true;
         await page.reload();
         await expect(page.locator('.profile-sphere__themes')).toContainText(legacyThemes[0]);

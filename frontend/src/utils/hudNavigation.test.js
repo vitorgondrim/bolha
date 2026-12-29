@@ -17,7 +17,6 @@ test('map navigation groups primary actions and reserves ADM for administrators'
     ['Mapa', undefined, '/feed'],
     ['Criar bolha', 'create', undefined],
     ['Explorar', undefined, '/explore'],
-    ['Mensagens', undefined, '/messages'],
     ['Perfil', undefined, '/profile'],
     ['Mais opções', 'more', undefined],
   ]);
@@ -37,7 +36,6 @@ test('secondary navigation preserves available routes and unavailable options', 
 test('navigation preserves destinations while marking paused features unavailable', () => {
   assert.deepEqual(getHudDestinations().map(({ path, label, disabled }) => [path, label, Boolean(disabled)]), [
     ['/feed', 'Mapa', false],
-    ['/messages', 'Mensagens', true],
     ['/notifications', 'Notificações', true],
     ['/wallet', 'Compras', true],
   ]);

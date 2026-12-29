@@ -6,7 +6,7 @@ const mongoose = require('mongoose');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const request = require('supertest');
-const jwt = require('jsonwebtoken');
+const { createTestSession } = require('../setup');
 const User = require('../../src/models/User');
 const Bubble = require('../../src/models/Bubble');
 const UserBlock = require('../../src/models/UserBlock');
@@ -19,7 +19,7 @@ beforeAll(async () => {
   app = express();
   app.use(express.json(), cookieParser());
   app.use('/api/bubbles', routes);
-  viewer = await User.create({ username: 'viewer', email: 'viewer@example.test', password: 'test-password' });
+  viewer = await User.create({ username: 'viewer', email: 'viewer@example.test', password: 'test-password', emailVerifiedAt: new Date() });
   const author = await User.create({ username: 'cinema_ana', email: 'ana@example.test', password: 'test-password' });
   const blocked = await User.create({ username: 'cinema_blocked', email: 'blocked@example.test', password: 'test-password' });
   await UserBlock.create({ blocker: viewer._id, blocked: blocked._id });
@@ -31,7 +31,7 @@ beforeAll(async () => {
     { ...base, title: 'Cinema oculto', isHiddenByModeration: true },
     { ...base, title: 'Cinema bloqueado', author: blocked._id },
   ]);
-  token = jwt.sign({ id: viewer._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  token = await createTestSession(viewer);
 });
 afterAll(async () => { await mongoose.disconnect(); if (mongo) await mongo.stop(); });
 it('protects search and returns paginated public summaries without private fields', async () => {

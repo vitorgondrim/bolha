@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
@@ -7,7 +8,7 @@ const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 test('Centralizar some apenas com o HUD móvel aberto', async ({ browser, request }) => {
   const username = 'hud' + String(Date.now()).slice(-8);
   const headers = { Origin: web };
-  expect((await request.post(api + '/auth/register', {
+  expect((await registerFixture(request, api + '/auth/register', {
     headers, data: { username, email: username + '@example.test', password: 'BolhaLocal123' },
   })).status()).toBe(201);
   expect((await request.post(api + '/bubbles', {

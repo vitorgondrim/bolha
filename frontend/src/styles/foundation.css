@@ -688,3 +688,26 @@ body.feed-active {
   animation: sopro-particle 0.8s cubic-bezier(0.25, 0.1, 0.25, 1.0) forwards;
 }
 
+/* Somente efeitos decorativos compartilhados; estados e controles seguem visíveis. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-bubble-pulse,
+  .animate-float-slow,
+  .animate-float-medium,
+  .animate-float-fast,
+  .animate-gradient,
+  .animate-bubble-float,
+  .animate-bubble-drift,
+  .animate-nebula-pulse,
+  .animate-glow-pulse,
+  .animate-constellation,
+  .animate-signal-ring,
+  .animate-signal-wave,
+  .animate-star-twinkle,
+  .animate-glow-flicker,
+  .animate-attention-wave,
+  .animate-sopro-particle {
+    animation: none;
+  }
+  .animate-shimmer::after { animation: none; }
+}
+

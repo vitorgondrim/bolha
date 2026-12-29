@@ -73,6 +73,8 @@ jobs:
         run: npm ci
       - name: Instalar dependências do backend
         working-directory: ./backend
+        env:
+          MONGOMS_DISABLE_POSTINSTALL: '1'
         run: npm ci
 
       # ─── 5. Execução dos testes ───────────────────────────
@@ -84,6 +86,7 @@ jobs:
           NODE_ENV: test
           JWT_SECRET: test-ci-secret-key-para-pipeline
           JWT_REFRESH_SECRET: test-ci-refresh-secret-key
+          MONGOMS_DISTRO: ubuntu-22.04
         run: npm run test:run
 
       - name: Instalar dependências do frontend
@@ -96,6 +99,19 @@ jobs:
           npm run lint
           npm test
           npm run build
+
+      # Chromium e MongoDB temporário, sem credenciais ou serviços externos de produto.
+      - name: Instalar Chromium do Playwright
+        working-directory: ./frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke E2E isolado
+        working-directory: ./frontend
+        timeout-minutes: 10
+        env:
+          BOLHA_E2E_BROWSER: chromium
+          MONGOMS_DISTRO: ubuntu-22.04
+        run: npm run test:smoke
 
   # ============================================================
   # JOB 2: DEPLOY (Continuous Deployment - Condicional)

@@ -26,6 +26,6 @@ describe('maskAnonymousBubbleAuthor', () => {
   it('does not alter public authors', () => {
     const bubble = { isAnonymous: false, author: { username: 'public_user' } };
 
-    expect(maskAnonymousBubbleAuthor(bubble, 'other-user')).toBe(bubble);
+    expect(maskAnonymousBubbleAuthor(bubble, 'other-user')).toEqual(bubble);
   });
 });

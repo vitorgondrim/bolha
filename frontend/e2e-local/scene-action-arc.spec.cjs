@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect, request } = require('@playwright/test');
 const path = require('node:path');
@@ -5,7 +6,7 @@ const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
 
 test('ações seguem o arco com espaço para toque em desktop e celular', async ({ page }) => {
-  const registered = await page.request.post(api + '/auth/register', {
+  const registered = await registerFixture(page.request, api + '/auth/register', {
     headers: { Origin: web },
     data: { username: 'arc_reader', email: 'arc-reader@example.test', password: 'BolhaLocal123' },
   });
@@ -13,7 +14,7 @@ test('ações seguem o arco com espaço para toque em desktop e celular', async 
   const author = await request.newContext({ extraHTTPHeaders: { Origin: web } });
   let id;
   try {
-    expect((await author.post(api + '/auth/register', {
+    expect((await registerFixture(author, api + '/auth/register', {
       data: { username: 'arc_author', email: 'arc-author@example.test', password: 'BolhaLocal123' },
     })).status()).toBe(201);
     const created = await author.post(api + '/bubbles', {

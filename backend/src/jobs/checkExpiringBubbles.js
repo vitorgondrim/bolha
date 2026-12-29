@@ -7,6 +7,7 @@
 const Notification = require('../models/Notification');
 const Bubble = require('../models/Bubble');
 const logger = require('../utils/logger');
+const { formatNotificationsForSocket } = require('../utils/notificationPrivacy');
 
 /**
  * Função auxiliar para despachar notificações em lote (bulk).
@@ -17,19 +18,21 @@ const bulkDispatchAlerts = async (io, alerts) => {
   if (alerts.length === 0) return;
 
   try {
-    const notificationDocs = alerts.map(({ recipientId, type, content, bubbleId }) => ({
+    const notificationDocs = alerts.map(({ recipientId, type, content, bubbleId, isAnonymousBubble }) => ({
       recipient: recipientId,
       type,
       content,
-      bubbleId
+      bubbleId,
+      isAnonymousBubble: isAnonymousBubble === true,
     }));
 
     const result = await Notification.insertMany(notificationDocs, { ordered: false });
     
     // Emite notificações via Socket.io (em background, sem bloquear)
     if (io) {
-      for (const notif of result) {
-        io.to(`user_${notif.recipient}`).emit('new_notification', notif);
+      const payloads = await formatNotificationsForSocket(result);
+      for (const [index, notif] of result.entries()) {
+        io.to(`user_${notif.recipient}`).emit('new_notification', payloads[index]);
       }
     }
   } catch (error) {
@@ -50,8 +53,9 @@ const checkTenMinuteWarning = async (io) => {
     // Busca bolhas no range de expiração
     const expiringBubbles = await Bubble.find({
       expiresAt: { $lte: tenMinutesFromNow, $gt: now },
+      diedAt: null,
       hasLeaked: false
-    }).select('author content expiresAt').lean();
+    }).select('author content expiresAt isAnonymous').lean();
 
     if (expiringBubbles.length === 0) return;
 
@@ -70,11 +74,11 @@ const checkTenMinuteWarning = async (io) => {
     for (const bubble of expiringBubbles) {
       if (alreadyNotifiedSet.has(bubble._id.toString())) continue;
 
-      const textSnippet = bubble.content.length > 40 ? `${bubble.content.substring(0, 40)}...` : bubble.content;
       alerts.push({
         recipientId: bubble.author,
         type: 'ten_minutes_warning',
-        content: `⚠️ SUA BOLHA VAI ESTOURAR EM BREVE! "${textSnippet}" - Consiga sopros ou comentários rápidos para mantê-la viva!`,
+        content: 'Sua bolha está perto de expirar. Interações podem renovar sua vida.',
+        isAnonymousBubble: bubble.isAnonymous,
         bubbleId: bubble._id
       });
     }
@@ -96,7 +100,7 @@ const checkExpiredBubbles = async (io) => {
     const expiredBubbles = await Bubble.find({
       expiresAt: { $lte: now, $gte: twoMinutesAgo },
       hasLeaked: false
-    }).select('author content').lean();
+    }).select('author isAnonymous').lean();
 
     if (expiredBubbles.length === 0) return;
 
@@ -113,11 +117,11 @@ const checkExpiredBubbles = async (io) => {
     for (const bubble of expiredBubbles) {
       if (alreadyNotifiedSet.has(bubble._id.toString())) continue;
 
-      const textSnippet = bubble.content.length > 40 ? `${bubble.content.substring(0, 40)}...` : bubble.content;
       alerts.push({
         recipientId: bubble.author,
         type: 'expired',
-        content: `💥 SUA BOLHA ESTOUROU! "${textSnippet}" não resistiu ao tempo. Crie uma nova e tente novamente!`,
+        content: 'Sua bolha expirou. Você pode criar uma nova quando quiser.',
+        isAnonymousBubble: bubble.isAnonymous,
         bubbleId: bubble._id
       });
     }
@@ -140,7 +144,7 @@ const sendDailyReminder = async (io) => {
     startOfToday.setHours(0, 0, 0, 0);
 
     // Busca autores com bolhas ativas
-    const activeAuthors = await Bubble.distinct('author', { expiresAt: { $gt: now } });
+    const activeAuthors = await Bubble.distinct('author', { expiresAt: { $gt: now }, diedAt: null });
     if (activeAuthors.length === 0) return;
 
     // 1 query: busca todas as notificações de lembrete diário já enviadas hoje

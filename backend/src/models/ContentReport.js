@@ -83,6 +83,7 @@ contentReportSchema.index(
   { unique: true }
 );
 contentReportSchema.index({ status: 1, createdAt: -1 });
+contentReportSchema.index({ bubble: 1, status: 1 });
 
 module.exports = {
   ContentReport: mongoose.model('ContentReport', contentReportSchema),

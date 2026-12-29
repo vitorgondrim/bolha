@@ -41,6 +41,8 @@ const userSchema = new mongoose.Schema({
     enum: ['user', 'moderator', 'admin'],
     default: 'user'
   },
+  // Concessão explícita e restrita à moderação de recados reservados.
+  recadosModerationAllowed: { type: Boolean, default: false, select: false },
   directMessageNoticeAcceptedAt: {
     type: Date,
     default: null,
@@ -96,6 +98,9 @@ const userSchema = new mongoose.Schema({
     enum: ['local', 'google'],
     default: 'local'
   },
+  // E-mail verification is separate from the public verification badges.
+  emailVerifiedAt: { type: Date, default: null },
+  authVersion: { type: Number, default: 0 },
   usernameChangeUsed: {
     type: Boolean,
     default: false,
@@ -104,6 +109,12 @@ const userSchema = new mongoose.Schema({
   // ============================================================
   // METADADOS DO PERFIL
   // ============================================================
+  displayName: {
+    type: String,
+    trim: true,
+    validate: { validator: value => Array.from(value || '').length <= 40, message: 'Nome de exibição: até 40 caracteres.' },
+    default: '',
+  },
   bio: {
     type: String,
     maxlength: [160, 'A biografia não pode conter mais de 160 caracteres.'],
@@ -121,6 +132,8 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: null,
   },
+  avatarMediaBinding: { type: mongoose.Schema.Types.Mixed, select: false },
+  coverMediaBinding: { type: mongoose.Schema.Types.Mixed, select: false },
 
   // ============================================================
   // REDE SOCIAL (Contadores Atômicos - Alta Performance)
@@ -158,6 +171,11 @@ const userSchema = new mongoose.Schema({
   pinnedBadge: {
     type: String,
     default: null,
+  },
+  featuredBadges: {
+    type: [String],
+    default: null,
+    validate: { validator: value => value == null || (value.length <= 3 && new Set(value).size === value.length), message: 'Escolha até 3 conquistas diferentes.' },
   },
 
   // ============================================================

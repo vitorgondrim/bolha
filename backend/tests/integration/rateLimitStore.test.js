@@ -25,21 +25,23 @@ describe('Mongo-backed rate-limit store', () => {
   });
 
   it('increments keys through the existing Mongoose connection', async () => {
-    const increment = (key) => new Promise((resolve, reject) => {
-      store.incr(key, (error, totalHits, resetTime) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve({ totalHits, resetTime });
-      });
-    });
-
-    const first = await increment('user-1');
-    const second = await increment('user-1');
+    const first = await store.increment('user-1');
+    const second = await store.increment('user-1');
 
     expect(first.totalHits).toBe(1);
     expect(second.totalHits).toBe(2);
     expect(first.resetTime).toBeInstanceOf(Date);
+  });
+
+  it('counts concurrent requests, resets expired windows and supports reset/decrement', async () => {
+    const results = await Promise.all(Array.from({ length: 8 }, () => store.increment('shared')));
+    expect(results.map(r => r.totalHits).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    await store.decrement('shared');
+    expect((await store.increment('shared')).totalHits).toBe(8);
+    await store.resetKey('shared');
+    expect((await store.increment('shared')).totalHits).toBe(1);
+    const db = require('mongoose').connection.db;
+    await db.collection('rate_limit_store_test').updateOne({ _id: 'shared' }, { $set: { expirationDate: new Date(0) } });
+    expect((await store.increment('shared')).totalHits).toBe(1);
   });
 });

@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Bell, ChevronLeft, Compass, Ellipsis, LogOut, MessageCircle, MessageSquareText, Plus, Search, Settings, ShieldCheck, ShoppingBag, UserRound,
+  ArrowLeft, Bell, ChevronLeft, Compass, Ellipsis, LogOut, MessageSquareText, Plus, Search, Settings, ShieldCheck, ShoppingBag, UserRound,
 } from 'lucide-react';
 import useAuth from '../hooks/useAuth';
 import useToast from '../hooks/useToast';
-import api from '../services/api';
 import BrandMark from './BrandMark';
 import {
   getHudDestinations,
@@ -22,7 +21,6 @@ import { featureForPath, isFeatureAvailable } from '../config/temporaryFeatures'
 const NAV_ICONS = {
   map: Compass,
   explore: Search,
-  messages: MessageCircle,
   shop: ShoppingBag,
   notifications: Bell,
   moderation: ShieldCheck,
@@ -51,7 +49,6 @@ export default function BubbleHUD({ children, mapNavigation = false }) {
   const location = useLocation();
   const { pathname } = location;
   const { user, logout, unreadCount } = useAuth();
-  const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const toast = useToast();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [navigationSection, setNavigationSection] = useState('main');
@@ -67,7 +64,6 @@ export default function BubbleHUD({ children, mapNavigation = false }) {
     : getHudDestinations(isAdmin);
   const unreadSections = getHudUnreadSections({
     notifications: isFeatureAvailable('notifications') ? unreadCount : 0,
-    messages: isFeatureAvailable('messages') ? unreadMessageCount : 0,
   });
   const page = PAGE_NAMES[pathname] || (pathname.startsWith('/bubble/')
     ? ['Dentro da conversa', 'Uma ideia cresce quando alguém responde.']
@@ -77,22 +73,6 @@ export default function BubbleHUD({ children, mapNavigation = false }) {
 
   useEffect(() => setNavigationOpen(false), [pathname]);
 
-  useEffect(() => {
-    if (!user || !isFeatureAvailable('messages')) { setUnreadMessageCount(0); return undefined; }
-    let active = true;
-    const refresh = () => api.get('/messages/unread-count', { skipAuthRedirect: true })
-      .then(({ data }) => { if (active) setUnreadMessageCount(Number(data.count) || 0); })
-      .catch(() => {});
-    const handleRead = () => refresh();
-    refresh();
-    const timer = window.setInterval(refresh, 60000);
-    window.addEventListener('bolha:dm-read', handleRead);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('bolha:dm-read', handleRead);
-    };
-  }, [user]);
 
   useEffect(() => {
     if (!navigationOpen) return undefined;

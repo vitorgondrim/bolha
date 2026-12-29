@@ -23,7 +23,7 @@ const bubbleExistsAndAlive = async (req, res, next) => {
     // Sênior: Traz apenas o necessário para a validação básica e usa .lean()
     // Deixamos os controllers buscarem os dados mutáveis via queries atômicas.
     const bubbleMeta = await Bubble.findById(bubbleId)
-      .select('expiresAt author hasLeaked isAnonymous isHiddenByModeration')
+      .select('expiresAt diedAt author hasLeaked isAnonymous isHiddenByModeration')
       .lean();
     
     if (!bubbleMeta) {
@@ -32,7 +32,7 @@ const bubbleExistsAndAlive = async (req, res, next) => {
 
     // Sênior: Validação temporal estrita
     const now = new Date();
-    if (new Date(bubbleMeta.expiresAt) <= now) {
+    if (bubbleMeta.diedAt || !Number.isFinite(Date.parse(bubbleMeta.expiresAt)) || new Date(bubbleMeta.expiresAt) <= now) {
       return res.status(410).json({ message: 'Esta bolha já estourou e sumiu no tempo.' }); 
       // Código HTTP 410 (Gone) é semanticamente perfeito para recursos efêmeros que expiraram!
     }

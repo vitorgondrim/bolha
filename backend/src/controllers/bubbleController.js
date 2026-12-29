@@ -6,8 +6,10 @@
 
 const mongoose = require('mongoose');
 const { getBubbleCommentsPage } = require('../services/bubbleCommentQuery');
+const { receiptExpression, archiveBubbleReceipts, tryArchiveBubbleReceipts } = require('../services/profileInteractionHistory');
 const Bubble = require('../models/Bubble');
 const User = require('../models/User');
+const { ContentReport } = require('../models/ContentReport');
 
 const UserBlock = require('../models/UserBlock');
 const Notification = require('../models/Notification');
@@ -16,7 +18,7 @@ const { resetDailySoprosIfNeeded, DAILY_FREE_SOPROS, DAILY_VERIFIED_SOPROS } = r
 
 
 const logger = require('../utils/logger');
-const { deleteOldFile } = require('./uploadController');
+const { resolveMedia, claimMedia, releaseMedia } = require('../services/ownedMedia');
 const { createNotification, createNotificationsBulk } = require('../services/notificationService');
 const { OXYGEN } = require('../services/bubbleService');
 const { confirmedLifetimeGain } = require('../utils/lifetimeGain');
@@ -29,6 +31,7 @@ const { buildSubjectVector, findSimilarTopics, selectTopicMother } = require('..
 const {
   MAX_REMAINING_LIFETIME_MS,
   withActiveCycle,
+  withLiveMutation,
 } = require('../utils/bubbleLifecycle');
 
 const LEAK_SCORE_THRESHOLD = parseInt(process.env.LEAK_SCORE_THRESHOLD, 10) || 12;
@@ -100,7 +103,7 @@ const applyReactionToggle = async ({
     };
 
   const updatedBubble = await Bubble.findOneAndUpdate(
-    withActiveCycle({
+    withLiveMutation({
       _id: bubbleId,
       expiresAt: { $gt: now },
       [reactionField]: wasActive ? userId : { $ne: userId },
@@ -111,6 +114,9 @@ const applyReactionToggle = async ({
         [oppositeField]: wasActive
           ? { $ifNull: [`$${oppositeField}`, []] }
           : removeUser(oppositeField),
+        ...(!wasActive && reactionField === 'likes' && {
+          profileReceipts: receiptExpression('likes', { actor: userId, id: userId }),
+        }),
         ...getVitalityForExpiryChange(wasActive ? -addExpirationMs : addExpirationMs, now),
       },
     }],
@@ -171,11 +177,11 @@ const reconcileTopicGroup = async (bubble) => {
 
   if (bubble.topicGroupId) {
     await Bubble.updateMany(
-      { topicGroupId: bubble.topicGroupId, _id: { $ne: mother._id }, diedAt: null },
+      withLiveMutation({ topicGroupId: bubble.topicGroupId, _id: { $ne: mother._id } }),
       { $set: { parentBubble: mother._id, depthLevel: 1 } }
     );
     await Bubble.updateOne(
-      { _id: mother._id },
+      withLiveMutation({ _id: mother._id }),
       { $set: { parentBubble: null, depthLevel: 0 } }
     );
   }
@@ -186,14 +192,14 @@ const reconcileTopicGroup = async (bubble) => {
 const claimLeakAudienceWave = async (groupId, now = new Date()) => {
   const cooldownBefore = new Date(now.getTime() - LEAK_AUDIENCE_COOLDOWN_MS);
   const claim = await Bubble.findOneAndUpdate(
-    {
+    withLiveMutation({
       _id: groupId,
       hasLeaked: true,
       $and: [
         { $or: [{ leakAudienceWavesSent: { $lt: LEAK_AUDIENCE_MAX_WAVES } }, { leakAudienceWavesSent: { $exists: false } }] },
         { $or: [{ lastLeakAudienceWaveAt: null }, { lastLeakAudienceWaveAt: { $lte: cooldownBefore } }] },
       ],
-    },
+    }),
     {
       $inc: { leakAudienceWavesSent: 1 },
       $set: { lastLeakAudienceWaveAt: now },
@@ -291,7 +297,7 @@ const checkForLeak = async (bubble, io, actorId, { allowExpansion = true } = {})
   let newlyLeaked = false;
   if (!leakedGroupExists) {
     const result = await Bubble.updateMany(
-      { ...filter, hasLeaked: false },
+      withLiveMutation({ ...filter, hasLeaked: false }),
       { $set: { hasLeaked: true, leakAudienceWavesSent: 0, lastLeakAudienceWaveAt: null } }
     );
     newlyLeaked = result.modifiedCount > 0;
@@ -357,7 +363,7 @@ exports.createBubble = async (req, res, next) => {
       return res.status(422).json({ success: false, errors });
     }
 
-    const { title, content, subject, isAnonymous } = parsed.data;
+    const { title, content, subject } = parsed.data;
 
     const createdAt = new Date();
     const bubbleId = new mongoose.Types.ObjectId();
@@ -367,20 +373,25 @@ exports.createBubble = async (req, res, next) => {
       subject: subject || 'Geral',
       content,
       author: req.user._id,
-      isAnonymous,
+      isAnonymous: false,
       createdAt,
       expiresAt: new Date(createdAt.getTime() + OXYGEN.INITIAL_LIFETIME_HOURS * 60 * 60 * 1000),
       oxygenLevel: OXYGEN.MAX_DEFAULT * (OXYGEN.INITIAL_LIFETIME_HOURS / 48),
       subjectVector: buildSubjectVector({ subject: subject || 'Geral', title, content }),
     };
     
-    // Suporta tanto o campo 'media' (upload via middleware) quanto o campo 'image' (compatibilidade frontend)
-    if (req.file && req.file.cloudinaryUrl) {
-      bubbleData.mediaUrl = req.file.cloudinaryUrl;
-      bubbleData.mediaType = req.file.mimetype?.includes('gif') ? 'gif' : 'image';
-    } else if (mediaUrl && mediaUrl.trim()) {
-      bubbleData.mediaUrl = mediaUrl.trim();
-      bubbleData.mediaType = mediaType || (mediaUrl.includes('.gif') ? 'gif' : 'image');
+    // Verifica a mídia antes de qualquer atualização de agrupamento.
+    let resolvedMedia;
+    if (req.file?.mediaAssetId || mediaUrl) {
+      if (!req.file?.mediaAssetId && typeof mediaUrl !== 'string') {
+        return res.status(400).json({ message: 'Imagem inválida.' });
+      }
+      resolvedMedia = await resolveMedia({ owner: req.user._id,
+        ...(req.file?.mediaAssetId ? { assetId: req.file.mediaAssetId } : { url: mediaUrl.trim() }) });
+      bubbleData.mediaUrl = resolvedMedia.url;
+      bubbleData.mediaType = req.file?.mediaAssetId
+        ? (req.file.mimetype?.includes('gif') ? 'gif' : 'image')
+        : (mediaType || (resolvedMedia.url.includes('.gif') ? 'gif' : 'image'));
     }
     
     if (parentBubble) {
@@ -467,16 +478,16 @@ exports.createBubble = async (req, res, next) => {
           const memberIds = groupMembers.map((member) => member._id);
           const topicGroupId = mother.topicGroupId || mother._id;
           await Bubble.updateMany(
-            { _id: { $in: memberIds, $ne: mother._id } },
+            withLiveMutation({ _id: { $in: memberIds, $ne: mother._id } }),
             { $set: { topicGroupId, parentBubble: mother._id, depthLevel: 1 } }
           );
           await Bubble.updateOne(
-            { _id: mother._id },
+            withLiveMutation({ _id: mother._id }),
             { $set: { topicGroupId, parentBubble: null, depthLevel: 0 } }
           );
           if (topicAlreadyLeaked) {
             await Bubble.updateMany(
-              { _id: { $in: memberIds }, diedAt: null },
+              withLiveMutation({ _id: { $in: memberIds } }),
               { $set: { hasLeaked: true } }
             );
           }
@@ -491,10 +502,23 @@ exports.createBubble = async (req, res, next) => {
       }
     }
 
-    const newBubble = await Bubble.create(bubbleData);
+    if (resolvedMedia) {
+      bubbleData.mediaBinding = await claimMedia({ owner: req.user._id, asset: resolvedMedia.asset,
+        targetType: 'bubble', targetId: bubbleId, field: 'media' });
+    }
+    let newBubble;
+    try {
+      newBubble = await Bubble.create(bubbleData);
+    } catch (error) {
+      if (error.name === 'ValidationError' || error.code === 11000) {
+        await releaseMedia({ owner: req.user._id, binding: bubbleData.mediaBinding,
+          targetType: 'bubble', targetId: bubbleId, field: 'media' }).catch(() => {});
+      }
+      throw error;
+    }
     await User.findByIdAndUpdate(req.user._id, { $inc: { totalBubblesCreated: 1 } });
     
-    const populated = await newBubble.populate('author', 'username');
+    const populated = await newBubble.populate('author', 'username displayName avatarUrl');
     const publicBubble = maskAnonymousBubbleAuthor(populated);
     
     if (req.io) {
@@ -510,6 +534,7 @@ exports.createBubble = async (req, res, next) => {
       bubble: maskAnonymousBubbleAuthor(populated, req.user._id),
     });
   } catch (error) {
+    if (error.code === 'MEDIA_NOT_ALLOWED') return res.status(403).json({ message: error.message });
     if (error.name === 'ValidationError') {
       return res.status(400).json({ errors: Object.values(error.errors).map(e => e.message) });
     }
@@ -535,18 +560,43 @@ exports.deleteBubble = async (req, res, next) => {
       return res.status(403).json({ message: 'Apenas o autor pode excluir esta bolha.' });
     }
 
-    // Busca a bolha completa para recuperar o mediaUrl antes de deletar
-    const bubbleData = await Bubble.findById(bubbleId).select('mediaUrl').lean();
-    
-    await Bubble.deleteOne({ _id: bubbleId });
+    // Uma exclusão manual interrompida não bloqueia a bolha viva para sempre.
+    // A exclusão anterior exige a marca exata e falha se ela tiver sido removida.
+    await Bubble.updateOne({ _id: bubbleId, author: req.user._id,
+      purgeStartedAt: { $lte: new Date(Date.now() - 10 * 60 * 1000) }, expiresAt: { $gt: new Date() },
+    }, { $unset: { purgeStartedAt: '' } }, { timestamps: false });
+    const purgeClaim = new Date();
+    const claim = await Bubble.updateOne(withLiveMutation({
+      _id: bubbleId, author: req.user._id, 'retentionHolds.0': { $exists: false },
+    }), { $set: { purgeStartedAt: purgeClaim } }, { timestamps: false });
+    if (!claim.matchedCount) return res.status(409).json({ message: 'Esta bolha está em processamento.' });
+    try {
+      if (await ContentReport.exists({ bubble: bubbleId, status: { $in: ['pending', 'in_review'] } })) {
+        return res.status(409).json({ message: 'Esta bolha tem uma denúncia em análise.' });
+      }
+      await ContentReport.updateMany({ bubble: bubbleId, status: { $in: ['resolved', 'dismissed'] } }, {
+        $unset: { targetTitle: '', targetContent: '', details: '', reviewNote: '' },
+      });
 
-    // Limpa o arquivo de mídia do disco para evitar orfãos
-    if (bubbleData?.mediaUrl) {
-      deleteOldFile(bubbleData.mediaUrl);
+      // Recupera o vínculo confiável antes de excluir a publicação.
+      const bubbleData = await Bubble.findOne({ _id: bubbleId, author: req.user._id }).select('+mediaBinding').lean();
+      const receiptCount = await archiveBubbleReceipts(bubbleId);
+      const deletion = await Bubble.deleteOne({ _id: bubbleId, author: req.user._id, purgeStartedAt: purgeClaim,
+        $expr: { $eq: [{ $size: { $ifNull: ['$profileReceipts', []] } }, receiptCount] } });
+      if (!deletion.deletedCount) return res.status(409).json({ message: 'A bolha mudou. Tente excluir novamente.' });
+
+      // Libera somente a referência desta publicação.
+      try {
+        await releaseMedia({ owner: req.user._id, binding: bubbleData?.mediaBinding,
+          targetType: 'bubble', targetId: bubbleId, field: 'media' });
+      } catch { logger.warn('Falha ao liberar mídia da bolha.', { category: 'media_reference' }); }
+
+      if (req.io) req.io.emit('bubble_deleted', { bubbleId });
+      return res.json({ success: true, message: 'Bolha excluída com sucesso.' });
+    } finally {
+      await Bubble.updateOne({ _id: bubbleId, purgeStartedAt: purgeClaim },
+        { $unset: { purgeStartedAt: '' } }, { timestamps: false }).catch(() => {});
     }
-
-        if (req.io) req.io.emit('bubble_deleted', { bubbleId });
-    return res.json({ success: true, message: 'Bolha excluída com sucesso.' });
   } catch (error) {
     return next(error);
   }
@@ -575,6 +625,7 @@ exports.toggleLike = async (req, res, next) => {
     }
 
     const { bubble: updatedBubble, changed, wasActive } = result;
+    if (changed && !wasActive) await tryArchiveBubbleReceipts(bubbleId);
     const hasLiked = updatedBubble.likes.some(
       (reactionUserId) => reactionUserId.toString() === userId.toString()
     );
@@ -789,6 +840,7 @@ exports.useSopro = async (req, res, next) => {
     }
 
     soproCommitted = true;
+    await tryArchiveBubbleReceipts(bubbleId);
 
     // Determina a quantidade real de oxigênio injetada
     const soproMinutes = OXYGEN.SOPRO_LIFETIME_MINUTES * (
@@ -821,7 +873,8 @@ exports.useSopro = async (req, res, next) => {
         type: 'saved_from_expiry',
         bubbleId: bubbleId,
         isAnonymousBubble: bubbleMeta.isAnonymous,
-        content: `🎉 MILAGRE! ${userDoc.username} salvou sua bolha no último minuto!`
+        content: bubbleMeta.isAnonymous ? 'Sua bolha foi salva no último minuto!'
+          : `🎉 MILAGRE! ${userDoc.username} salvou sua bolha no último minuto!`
       });
     }
 
@@ -929,7 +982,7 @@ exports.addComment = async (req, res, next) => {
     const timeChange = COMMENT_LIFETIME_MS;
     const cooldownPath = `lastCommentAtByAuthor.${userId.toString()}`;
     const updatedBubble = await Bubble.findOneAndUpdate(
-      withActiveCycle({
+      withLiveMutation({
         _id: bubbleId,
         expiresAt: { $gt: now },
         ...(parentId ? { comments: { $elemMatch: { _id: parentId, isHiddenByModeration: { $ne: true } } } } : {}),
@@ -946,6 +999,7 @@ exports.addComment = async (req, res, next) => {
               [{ $literal: commentObj }],
             ],
           },
+          profileReceipts: receiptExpression('comments', { actor: userId, id: commentObj._id }),
           commentsCount: {
             $add: [
               { $ifNull: ['$commentsCount', { $size: { $ifNull: ['$comments', []] } }] },
@@ -975,6 +1029,7 @@ exports.addComment = async (req, res, next) => {
       return res.status(429).json({ message: 'Aguarde 30 segundos para comentar novamente.' });
     }
     
+    await tryArchiveBubbleReceipts(bubbleId);
     if (updatedBubble.author.toString() !== userId.toString()) {
       await createNotification(req.io, {
         recipient: updatedBubble.author,
@@ -1026,12 +1081,12 @@ exports.popBubble = async (req, res, next) => {
     const userId = req.user._id;
 
     const bubble = await Bubble.findById(bubbleId);
-    if (!bubble || bubble.expiresAt < new Date()) {
+    if (!bubble || bubble.diedAt || bubble.expiresAt <= new Date()) {
       return res.status(410).json({ message: 'Esta bolha já não existe para ser estourada.' });
     }
 
     const updatedBubble = await Bubble.findOneAndUpdate(
-      { _id: bubbleId, poppedBy: { $ne: userId } },
+      withLiveMutation({ _id: bubbleId, poppedBy: { $ne: userId } }),
       {
         $addToSet: { poppedBy: userId },
         $inc: { popCount: 1 },

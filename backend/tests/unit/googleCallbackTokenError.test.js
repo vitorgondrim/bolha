@@ -1,5 +1,6 @@
 const { googleCallback } = require('../../src/controllers/authController');
 const logger = require('../../src/utils/logger');
+const oauthStore = require('../../src/services/oauthSessionStore');
 
 describe('Google OAuth token error logging', () => {
   const originalFetch = global.fetch;
@@ -16,6 +17,8 @@ describe('Google OAuth token error logging', () => {
     global.fetch = originalFetch;
     vi.restoreAllMocks();
   });
+
+  beforeEach(() => { vi.spyOn(oauthStore, 'consumeState').mockResolvedValue(true); });
 
   it('logs only HTTP status and an allowlisted OAuth error code', async () => {
     const sensitiveDescription = 'fake sensitive provider detail';

@@ -1,4 +1,4 @@
-const allowedPath = /^(?:\/|\/feed|\/profile(?:\/[\w.-]+)?|\/bubble\/[a-f\d]{24}|\/create|\/explore|\/trending|\/leaked|\/notifications|\/messages|\/settings|\/moderation|\/verification|\/admin\/verifications|\/wallet)$/i;
+const allowedPath = /^(?:\/|\/feed|\/profile(?:\/[\w.-]+)?|\/recados\/[a-z0-9_]{3,20}|\/recados-moderacao|\/bubble\/[a-f\d]{24}|\/create|\/explore|\/trending|\/leaked|\/notifications|\/messages|\/settings|\/moderation|\/verification|\/admin\/verifications|\/wallet)$/i;
 
 export function safeDestination(value) {
   if (typeof value !== 'string' || value.length > 500 || !value.startsWith('/') || value.startsWith('//') || /[\\\r\n]/.test(value)) return null;

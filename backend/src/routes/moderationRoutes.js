@@ -13,6 +13,7 @@ router.post('/direct-messages/search', directMessageController.searchAdminConver
 router.post('/direct-messages/:id/messages', directMessageController.getAdminMessages);
 router.post('/direct-message-reports', directMessageController.getDirectMessageReports);
 router.get('/reports', moderationController.getContentReports);
+router.get('/reports/:id/evidence', validateObjectIdParam('id', 'Denúncia'), moderationController.getPendingReportEvidence);
 router.patch(
   '/reports/:id',
   validateObjectIdParam('id', 'Denúncia'),

@@ -684,6 +684,26 @@
 .home-login-fields .home-login-input-shell .home-login-identifier-input--preview { clip-path: inset(50%); }
 .home-login-fields .home-login-field-group > .home-auth-field__error { width: 100%; margin-top: .02rem; text-align: center; }
 
+/* A confirmação não deve mover o botão entre pointerdown e pointerup ao perder foco. */
+.home-auth-form--verification .home-auth-fields .home-auth-field:focus-within {
+  width: 11rem;
+  height: 11rem;
+  min-height: 11rem;
+}
+@media (max-width: 640px) {
+  .home-auth-form--verification .home-auth-fields .home-auth-field:focus-within {
+    width: 8.5rem;
+    height: 8.5rem;
+    min-height: 8.5rem;
+  }
+  .home-entry:has(.home-auth-form--verification) .home-entry__register-footer-auth { display: none; }
+  .home-entry:has(.home-auth-form--verification) .home-entry__footer {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 640px) {
   .home-entry--login-open .home-entry__stage--login {
     display: flex;

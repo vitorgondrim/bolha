@@ -127,6 +127,7 @@ const bubbleSchema = new mongoose.Schema({
     trim: true,
     default: null,
   },
+  mediaBinding: { type: mongoose.Schema.Types.Mixed, select: false },
   mediaType: {
     type: String,
     enum: ['image', 'gif', null],
@@ -170,6 +171,16 @@ const bubbleSchema = new mongoose.Schema({
     ref: 'User' 
   }],
   comments: [commentSchema],
+  // Durable receipts are written with the interaction, then copied to profile history.
+  profileReceipts: {
+    type: [{ _id: false, kind: { type: String, enum: ['likes', 'sopros', 'comments'] }, key: String }],
+    default: undefined,
+    select: false,
+  },
+  profileReceiptsArchivedCount: { type: Number, default: 0, select: false },
+  // Coordena a retenção com denúncias e tentativas repetidas de limpeza.
+  retentionHolds: { type: [mongoose.Schema.Types.ObjectId], default: undefined, select: false },
+  purgeStartedAt: { type: Date, default: null, select: false },
   commentsCount: {
     type: Number,
     default: 0,
@@ -350,11 +361,9 @@ bubbleSchema.index({ cycleExpiresAt: 1, topicGroupId: 1 });
 bubbleSchema.index({ 'subjectVector.keyword': 1, parentBubble: 1, expiresAt: 1 });
 bubbleSchema.index({ topicGroupId: 1, commentsCount: -1 });
 
-// Índice TTL para limpeza física (7 dias após oxygen chegar a 0)
-bubbleSchema.index({ updatedAt: 1 }, { 
-  expireAfterSeconds: 604800,
-  partialFilterExpression: { oxygenLevel: 0 }
-});
+// A limpeza controlada arquiva estatísticas e libera a mídia antes de apagar.
+// Índices TTL legados existentes precisam ser revisados na implantação.
+bubbleSchema.index({ diedAt: 1, expiresAt: 1 });
 
 const Bubble = mongoose.model('Bubble', bubbleSchema);
 module.exports = Bubble;

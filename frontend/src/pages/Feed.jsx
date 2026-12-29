@@ -10,6 +10,7 @@ import useAuth from '../hooks/useAuth';
 import { accessLocation } from '../utils/accessDestination';
 import TimeContext from '../contexts/TimeContextValue';
 import { getBubbleLife } from '../utils/bubbleLife';
+import '../styles/map-empty.css';
 
 const CATEGORY_COLORS = {
   sports: '#63c9aa', technology: '#78a7ff', science: '#b39aff', food: '#f0b77e',
@@ -77,7 +78,7 @@ function FloatingBubble({ node, index, reducedMotion, onOpen }) {
   return (
     <motion.button
       type="button"
-      aria-label={`Abrir conversa: ${title}`}
+      aria-label={`Abrir conversa: ${title}${bubble.author?.username && !bubble.isAnonymous ? `, por @${bubble.author.username}` : ''}`}
       aria-describedby={`${categoryDescriptionId} ${lifeDescriptionId}`}
       data-feed-bubble="true"
       onClick={() => onOpen(node.id)}
@@ -117,6 +118,10 @@ function FloatingBubble({ node, index, reducedMotion, onOpen }) {
       >
         {node.size >= 110 && <span className="feed-bubble-category">{categoryLabel}</span>}
         <span className="feed-bubble-title line-clamp-3 break-words">{title}</span>
+        {bubble.author?.username && !bubble.isAnonymous && <span className="feed-bubble-comments flex max-w-full items-center gap-1">
+          {bubble.author.avatarUrl && <img src={bubble.author.avatarUrl} alt="" loading="lazy" className="h-4 w-4 shrink-0 rounded-full object-cover" />}
+          <span className="truncate">@{bubble.author.username}</span>
+        </span>}
         <span className="feed-bubble-comments flex items-center gap-1">
           <MessageCircle size={11} aria-hidden="true" />
           {bubble.commentsCount ?? bubble.comments?.length ?? 0}
@@ -301,10 +306,11 @@ export default function Feed() {
             <button type="button" onClick={() => refetch()} className="rounded-full border border-white/20 px-4 py-2 text-sm text-white">Tentar novamente</button>
           </div>
         ) : categoryBubbles.length === 0 ? (
-          <div data-map-ui="true" className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <MessageCircle size={38} strokeWidth={1.3} className="text-cyan-200" aria-hidden="true" />
-            <p className="max-w-sm text-sm text-slate-300">Ainda não há conversas. Uma ideia pode ser a primeira.</p>
-            <button data-map-ui="true" type="button" onClick={() => navigate('/feed?panel=create')} className="rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white">Criar uma bolha</button>
+          <div data-map-ui="true" className="map-empty-invitation">
+            <span className="map-empty-invitation__icon" aria-hidden="true"><MessageCircle size={27} strokeWidth={1.4} /></span>
+            <p className="map-empty-invitation__title">O mapa está tranquilo por aqui.</p>
+            <p className="map-empty-invitation__copy">Que tal iniciar a primeira conversa?</p>
+            <button type="button" onClick={() => navigate('/feed?panel=create')} className="map-empty-invitation__action">Criar uma bolha</button>
           </div>
         ) : (
           <>

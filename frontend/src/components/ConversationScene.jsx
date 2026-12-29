@@ -42,7 +42,10 @@ function SceneAuthor({ author, bubble, onReport, onOpenProfile, mobile = false }
   return (
     <div className={`scene-author${mobile ? " scene-author--mobile" : " scene-author--desktop"}`}>
       {author && author !== "Anônimo"
-        ? <button type="button" onClick={onOpenProfile}>Por @{author}</button>
+        ? <button type="button" onClick={onOpenProfile} className="inline-flex items-center gap-1.5">
+          {bubble.author?.avatarUrl && <img src={bubble.author.avatarUrl} alt="" className="h-5 w-5 rounded-full object-cover" />}
+          Por {bubble.author?.displayName ? `${bubble.author.displayName} · ` : ''}@{author}
+        </button>
         : <span>Por @anonimo</span>}
       {bubble.hasLeaked && <span>Vazou para outros temas</span>}
       <button type="button" onClick={() => onReport(null)}>Denunciar</button>

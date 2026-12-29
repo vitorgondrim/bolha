@@ -29,6 +29,7 @@ const env = {
   NODE_ENV: 'test',
   BOLHA_LOCAL_E2E: '1',
   E2E_TEST_MODE: 'true',
+  BOLHA_INVITE_CODE: 'fixture-private-invite-code-only',
   PORT: String(apiPort),
   BOLHA_E2E_API_PORT: String(apiPort),
   BOLHA_E2E_WEB_PORT: String(webPort),
@@ -39,6 +40,7 @@ const env = {
   SESSION_SECRET: 'local-e2e-session-only',
   MONGOMS_VERSION: '7.0.24',
   MONGOMS_RUNTIME_DOWNLOAD: 'false',
+  ...(process.env.BOLHA_E2E_BROWSER ? { BOLHA_E2E_BROWSER: process.env.BOLHA_E2E_BROWSER } : {}),
   LOG_LEVEL: 'error',
   ...(process.env.BOLHA_SCREENSHOT_DIR ? { BOLHA_SCREENSHOT_DIR: process.env.BOLHA_SCREENSHOT_DIR } : {}),
   ...(process.env.BOLHA_SCENE_CAPTURE_STAGE ? { BOLHA_SCENE_CAPTURE_STAGE: process.env.BOLHA_SCENE_CAPTURE_STAGE } : {}),
@@ -79,7 +81,9 @@ async function cleanup() {
   stopping = true;
   await Promise.all(children.map((child) => new Promise((resolve) => {
     if (child.startFailed || child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once('close', resolve);
+    const deadline = setTimeout(() => child.kill('SIGKILL'), 8000);
+    deadline.unref();
+    child.once('close', () => { clearTimeout(deadline); resolve(); });
     child.kill();
   })));
   if (mongo) await mongo.stop();
@@ -90,7 +94,12 @@ process.once('SIGTERM', () => { cleanup().finally(() => process.exit(143)); });
 
 (async () => {
   try {
-    mongo = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
+    const localBinary = path.join(root, 'backend', 'node_modules', '.cache', 'mongodb-memory-server', 'mongod-x64-win32-7.0.24.exe');
+    const binary = {
+      version: '7.0.24',
+      ...(process.platform === 'win32' && require('node:fs').existsSync(localBinary) ? { systemBinary: localBinary } : {}),
+    };
+    mongo = await MongoMemoryServer.create({ binary, instance: { dbName: 'bolha_test' } });
     env.MONGO_URI = mongo.getUri('bolha_test');
     env.BOLHA_E2E_INSTANCE = randomUUID();
     const markerClient = new mongoDriver.MongoClient(env.MONGO_URI);
@@ -100,7 +109,7 @@ process.once('SIGTERM', () => { cleanup().finally(() => process.exit(143)); });
     } finally {
       await markerClient.close();
     }
-    const backend = start(['src/server.js'], path.join(root, 'backend'), `[CHECKPOINT] Servidor iniciado com sucesso na porta ${apiPort}.`);
+    const backend = start(['--require', './tests/helpers/fakeVerificationMail.cjs', '--require', './tests/helpers/fakeMediaProvider.cjs', 'src/server.js'], path.join(root, 'backend'), `[CHECKPOINT] Servidor iniciado com sucesso na porta ${apiPort}.`);
     const frontend = start(['scripts/localE2EVite.mjs'], path.join(root, 'frontend'), 'BOLHA_LOCAL_VITE_READY');
     await Promise.all([
       waitFor(`http://127.0.0.1:${apiPort}/health`, backend),
@@ -109,7 +118,9 @@ process.once('SIGTERM', () => { cleanup().finally(() => process.exit(143)); });
     const runner = spawn(process.execPath, [
       'node_modules/@playwright/test/cli.js', 'test', '--config=playwright.config.cjs', ...process.argv.slice(2),
     ], { cwd: path.join(root, 'frontend'), env, stdio: 'inherit' });
-    process.exitCode = await new Promise((resolve) => runner.once('exit', (code) => resolve(code ?? 1)));
+    children.push(runner);
+    runner.on('error', () => { runner.startFailed = true; });
+    process.exitCode = await new Promise((resolve) => runner.once('close', (code) => resolve(code ?? 1)));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

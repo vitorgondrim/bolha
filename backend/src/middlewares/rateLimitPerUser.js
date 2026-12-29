@@ -5,45 +5,46 @@
 // ============================================================
 
 const rateLimit = require('express-rate-limit');
-const MongoStore = require('rate-limit-mongo');
 const mongoose = require('mongoose');
-const logger = require('../utils/logger');
 
-const callbackify = (callback, operation) => {
-  Promise.resolve()
-    .then(operation)
-    .then((result) => callback(null, result), callback);
-};
-
-const createCollectionAdapter = (collectionName) => {
-  const getCollection = () => {
+// Usa o driver já conectado pelo Mongoose, sem uma segunda versão do driver.
+const createMongoStore = ({ collectionName, expireTimeMs }) => {
+  let indexReady;
+  const getCollection = async () => {
     const database = mongoose.connection.db;
     if (!database) {
       throw new Error('MongoDB ainda nao esta conectado para o rate limiter.');
     }
-    return database.collection(collectionName);
+    const collection = database.collection(collectionName);
+    if (!indexReady) {
+      indexReady = collection.createIndex({ expirationDate: 1 }, { expireAfterSeconds: 0 })
+        .catch(error => { indexReady = null; throw error; });
+    }
+    await indexReady;
+    return collection;
   };
-
-  // rate-limit-mongo v2 expects callbacks; adapt the shared modern MongoDB driver collection.
   return {
-    createIndex: (keys, options, callback) =>
-      callbackify(callback, () => getCollection().createIndex(keys, options)),
-    findOneAndUpdate: (filter, update, options, callback) =>
-      callbackify(callback, () => getCollection().findOneAndUpdate(filter, update, {
-        ...options,
-        includeResultMetadata: true,
-      })),
-    deleteOne: (filter, callback) =>
-      callbackify(callback, () => getCollection().deleteOne(filter)),
+    async increment(key) {
+      const collection = await getCollection();
+      const now = new Date();
+      const expires = new Date(now.getTime() + expireTimeMs);
+      const update = [{ $set: {
+        counter: { $cond: [{ $lte: [{ $ifNull: ['$expirationDate', now] }, now] }, 1, { $add: ['$counter', 1] }] },
+        expirationDate: { $cond: [{ $lte: [{ $ifNull: ['$expirationDate', now] }, now] }, expires, '$expirationDate'] },
+      } }];
+      let record;
+      try {
+        record = await collection.findOneAndUpdate({ _id: key }, update, { upsert: true, returnDocument: 'after' });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        record = await collection.findOneAndUpdate({ _id: key }, update, { returnDocument: 'after' });
+      }
+      return { totalHits: record.counter, resetTime: record.expirationDate };
+    },
+    async decrement(key) { await (await getCollection()).updateOne({ _id: key, counter: { $gt: 0 } }, { $inc: { counter: -1 } }); },
+    async resetKey(key) { await (await getCollection()).deleteOne({ _id: key }); },
   };
 };
-
-const createMongoStore = ({ collectionName, expireTimeMs }) => new MongoStore({
-  collectionName,
-  collection: createCollectionAdapter(collectionName),
-  expireTimeMs,
-  errorHandler: (err) => logger.error('Falha no Store do Rate Limiter:', { error: err.message }),
-});
 
 /**
  * Fábrica Sênior de Rate Limiters baseados em Estado Centralizado (MongoDB).
@@ -146,7 +147,7 @@ const limits = {
       expireTimeMs: 15 * 60 * 1000,
     }),
     keyGenerator: (req) => {
-      const identifier = req.body.email?.trim().toLowerCase();
+      const identifier = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : null;
       const normalizedIdentifier = identifier?.includes('@') ? identifier : identifier?.replace(/^@/, '');
       return normalizedIdentifier || req.ip;
     }, // Mantém o mesmo limite para login por e-mail, @usuário ou usuário sem @.

@@ -3,6 +3,7 @@ const User = require('../models/User');
 const Follow = require('../models/Follow');
 const { maskAnonymousBubbleAuthor, maskAnonymousBubbleAuthors } = require('../utils/bubblePrivacy');
 const { escapeRegex, getBlockedAuthorIds, buildPublicBubbleQuery } = require('../utils/bubbleQueryUtils');
+const { withActiveCycle } = require('../utils/bubbleLifecycle');
 
 // ============================================================
 // 3. FEED GERAL
@@ -16,6 +17,9 @@ const publicMapSummary = (bubble) => ({
   expiresAt: bubble.expiresAt,
   parentBubble: bubble.parentBubble || null,
   topicGroupId: bubble.topicGroupId || null,
+  ...(!bubble.isAnonymous && bubble.author?.username ? { author: {
+    username: bubble.author.username, displayName: bubble.author.displayName || '', avatarUrl: bubble.author.avatarUrl || null,
+  } } : {}),
   commentsCount: Math.max(0, (bubble.commentsCount || 0) - (bubble.hiddenCommentsCount || 0)),
 });
 
@@ -64,16 +68,17 @@ exports.getPublicMapBubbles = async (req, res, next) => {
         ? { $or: [{ title: new RegExp(escapeRegex(search), 'i') }, { subject: new RegExp(escapeRegex(search), 'i') }] }
         : { parentBubble: null }),
     });
-    const fields = '_id title subject createdAt expiresAt parentBubble topicGroupId commentsCount hiddenCommentsCount';
+    const fields = '_id title subject createdAt expiresAt parentBubble topicGroupId commentsCount hiddenCommentsCount author isAnonymous';
     const [roots, total] = await Promise.all([
-      Bubble.find(query).select(fields).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      Bubble.find(query).select(fields).populate('author', 'username displayName avatarUrl')
+        .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       Bubble.countDocuments(query),
     ]);
     const children = !search && roots.length
       ? await Bubble.find(buildPublicBubbleQuery({
           parentBubble: { $in: roots.map((bubble) => bubble._id) },
           expiresAt: { $gt: now },
-        })).select(fields).sort({ createdAt: -1 }).lean()
+        })).select(fields).populate('author', 'username displayName avatarUrl').sort({ createdAt: -1 }).lean()
       : [];
     const byParent = new Map();
     for (const child of children) {
@@ -114,7 +119,7 @@ exports.getAllBubbles = async (req, res, next) => {
       }, blockedAuthorIds);
       const [matches, total] = await Promise.all([
         Bubble.find(query)
-          .populate('author', 'username')
+          .populate('author', 'username displayName avatarUrl')
           .select('-comments')
           .sort({ createdAt: -1 })
           .skip(skip)
@@ -159,7 +164,7 @@ exports.getAllBubbles = async (req, res, next) => {
           expiresAt: { $gt: new Date() },
           diedAt: null,
           ...(isAuthorSearch
-            ? { author: matchingAuthor?._id || { $in: [] } }
+            ? { author: matchingAuthor?._id || { $in: [] }, isAnonymous: { $ne: true } }
             : {
               $or: [
                 { title: searchRegex },
@@ -170,7 +175,7 @@ exports.getAllBubbles = async (req, res, next) => {
         }, blockedAuthorIds);
         const [matches, total] = await Promise.all([
           Bubble.find(query)
-            .populate('author', 'username')
+            .populate('author', 'username displayName avatarUrl')
             .select('-comments')
             .sort({ createdAt: -1 })
             .skip(skip)
@@ -199,7 +204,7 @@ exports.getAllBubbles = async (req, res, next) => {
     );
 
     const rootBubbles = await Bubble.find(query)
-      .populate('author', 'username')
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments') 
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -211,7 +216,7 @@ exports.getAllBubbles = async (req, res, next) => {
           parentBubble: { $in: rootBubbles.map((bubble) => bubble._id) },
           expiresAt: { $gt: new Date() },
         }, blockedAuthorIds))
-          .populate('author', 'username')
+          .populate('author', 'username displayName avatarUrl')
           .select('-comments')
           .sort({ commentsCount: -1, createdAt: -1 })
           .lean()
@@ -270,12 +275,13 @@ exports.getFollowingFeed = async (req, res, next) => {
 
     const query = buildPublicBubbleQuery({
       author: { $in: followingIds },
+      isAnonymous: { $ne: true },
       expiresAt: { $gt: new Date() },
       parentBubble: null
     }, blockedAuthorIds);
 
     const bubbles = await Bubble.find(query)
-      .populate('author', 'username')
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments')
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -304,15 +310,16 @@ exports.getMyBubbles = async (req, res, next) => {
     const limit = Math.min(50, parseInt(req.query.limit, 10) || 20);
     const skip = (page - 1) * limit;
     
-    const bubbles = await Bubble.find({ author: req.user._id })
-      .populate('author', 'username')
+    const query = withActiveCycle({ author: req.user._id });
+    const bubbles = await Bubble.find(query)
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean();
       
-    const total = await Bubble.countDocuments({ author: req.user._id });
+    const total = await Bubble.countDocuments(query);
     return res.json({
       page,
       totalPages: Math.ceil(total / limit),
@@ -340,7 +347,7 @@ exports.getLeakedBubbles = async (req, res, next) => {
     );
 
     const leaked = await Bubble.find(query)
-      .populate('author', 'username')
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments')
       .sort({ updatedAt: -1 })
       .skip(skip)

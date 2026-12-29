@@ -71,7 +71,7 @@ export default function AdminDirectMessageReview() {
     <section className="space-y-4 rounded-3xl border border-amber-200/15 bg-slate-900/70 p-4 sm:p-6">
       <header>
         <h2 className="text-lg font-semibold text-white">Consulta administrativa de mensagens</h2>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">Mensagens diretas não são públicas. Administradores podem consultar qualquer conversa para segurança e moderação, mesmo sem denúncia. Cada consulta é registrada com administrador, horário, conversa e motivo. Esta área é somente para leitura: não permite responder, editar, apagar ou exportar mensagens.</p>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">Mensagens diretas não são públicas. A equipe autorizada pode consultar apenas mensagens com denúncia aberta. Cada consulta é registrada com administrador, horário, conversa e motivo. Esta área é somente para leitura: não permite responder, editar, apagar ou exportar mensagens.</p>
       </header>
 
       <form onSubmit={search} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto]">

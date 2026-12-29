@@ -1,6 +1,6 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
-const fs = require('node:fs');
 const path = require('node:path');
 const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
 const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
@@ -14,7 +14,7 @@ test('criação em esfera, assunto, mídia, fechamento e publicação local', as
     try {
       const page = await context.newPage();
       const username = 'create' + String(Date.now()).slice(-7) + String(width);
-      expect((await page.request.post(api + '/auth/register', {
+      expect((await registerFixture(page.request, api + '/auth/register', {
         headers: { Origin: web }, data: { username, email: username + '@example.test', password: 'BolhaLocal123' },
       })).status()).toBe(201);
       await page.goto(web + '/feed');
@@ -26,6 +26,37 @@ test('criação em esfera, assunto, mídia, fechamento e publicação local', as
       await open();
       const dialog = page.getByRole('dialog', { name: 'Criar Bolha' });
       const submit = dialog.getByRole('button', { name: 'Criar bolha', exact: true });
+      const tips = dialog.getByRole('button', { name: 'Dicas' });
+      const close = dialog.getByRole('button', { name: 'Fechar criação da conversa' });
+      await expect(dialog.getByText('Dê vida a uma ideia. Interações renovam o contador até 48h restantes.')).toHaveCount(0);
+      if (!mobile) {
+        if (process.env.BOLHA_SCREENSHOT_DIR) {
+          // Reconstitui apenas o cabeçalho anterior para a comparação visual.
+          const baseline = await page.addStyleTag({ content: `
+            .create-bubble-page__help { position: absolute; top: .15rem; left: 0; }
+            .create-bubble-page__help button { padding-inline: .5rem; }
+            .create-bubble-page__close { top: .15rem; padding: 0 .8rem; border: 1px solid #a1d7bf45;
+              border-radius: 999px; background: #172821a6; color: #b9d0c3; font-size: .8rem; }
+            .create-bubble-page__header p { margin: .35rem 0 0; color: #a9c0b3; font-size: .85rem; line-height: 1.4; }
+          ` });
+          await dialog.locator('header').evaluate(header => {
+            const subtitle = document.createElement('p');
+            subtitle.textContent = 'Dê vida a uma ideia. Interações renovam o contador até 48h restantes.';
+            header.append(subtitle);
+          });
+          await capture(page, 'create-header-1440-antes-reconstituido');
+          await dialog.locator('header p').evaluate(el => el.remove());
+          await baseline.evaluate(el => el.remove());
+        }
+        const bounds = await tips.boundingBox();
+        expect(bounds.x).toBeLessThan(70);
+        expect(bounds.y).toBeLessThan(70);
+        expect(await close.evaluate(el => {
+          const style = getComputedStyle(el);
+          return [style.borderTopWidth, style.backgroundColor];
+        })).toEqual(['0px', 'rgba(0, 0, 0, 0)']);
+      }
+      await capture(page, `create-header-${width}-depois`);
       await expect(submit).toBeDisabled();
       await expect(dialog.getByRole('button', { name: 'Escolher assunto' })).toHaveCount(0);
       expect(await dialog.getByPlaceholder('O que você quer dizer?')
@@ -53,7 +84,6 @@ test('criação em esfera, assunto, mídia, fechamento e publicação local', as
         expect((button.y + button.height / 2 - circle.y) / circle.height).toBeGreaterThan(.74);
       }
       await capture(page, `create-refined-${width}-empty`);
-      const tips = dialog.getByRole('button', { name: 'Dicas' });
       await tips.click();
       await expect(tips).toHaveAttribute('aria-expanded', 'true');
       await tips.press('Escape');
@@ -75,8 +105,7 @@ test('criação em esfera, assunto, mídia, fechamento e publicação local', as
       expect(await message.evaluate(el => el.scrollHeight)).toBeGreaterThan(await message.evaluate(el => el.clientHeight));
       expect(await message.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
       await message.fill('Uma mensagem de teste sobre o assunto escolhido.');
-      const sample = 'C:/Windows/Web/Wallpaper/ThemeC/img28.jpg';
-      const file = fs.existsSync(sample) ? sample : {
+      const file = {
         name: 'imagem.png', mimeType: 'image/png',
         buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
       };
@@ -106,7 +135,7 @@ test('criação em esfera, assunto, mídia, fechamento e publicação local', as
       });
       await expect(dialog.locator('.create-bubble-page__media-layer img')).toBeVisible();
       await dialog.getByRole('button', { name: 'Remover foto' }).click();
-      await dialog.getByRole('button', { name: 'Fechar criação da conversa' }).click();
+      await close.click();
       await expect(dialog).toHaveCount(0);
       await open();
       await dialog.getByPlaceholder('O que você quer dizer?').fill('Publicação isolada');
@@ -145,7 +174,7 @@ test('tema personalizado mantém espaço e valida após interação', async ({ b
     try {
       const page = await context.newPage();
       const username = 'custom' + String(Date.now()).slice(-7) + String(width);
-      expect((await page.request.post(api + '/auth/register', {
+      expect((await registerFixture(page.request, api + '/auth/register', {
         headers: { Origin: web }, data: { username, email: username + '@example.test', password: 'BolhaLocal123' },
       })).status()).toBe(201);
       await page.goto(web + '/feed?panel=create');

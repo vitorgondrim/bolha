@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect, request: playwrightRequest } = require('@playwright/test');
 
@@ -9,7 +10,7 @@ test('opções pausadas no HUD e por URL, com sopro gratuito preservado', async 
   const author = await playwrightRequest.newContext({ extraHTTPHeaders: { Origin: web } });
   let id;
   try {
-    expect((await author.post(api + '/auth/register', { data: { username: 'pausa_autor', email: 'pausa-autor@example.test', password: 'BolhaLocal123' } })).status()).toBe(201);
+    expect((await registerFixture(author, api + '/auth/register', { data: { username: 'pausa_autor', email: 'pausa-autor@example.test', password: 'BolhaLocal123' } })).status()).toBe(201);
     const created = await author.post(api + '/bubbles', { data: { title: 'Conversa para sopro', subject: 'Humor', content: 'Texto fictício isolado.' } });
     expect(created.status()).toBe(201);
     id = (await created.json()).bubble._id;
@@ -29,7 +30,7 @@ test('opções pausadas no HUD e por URL, com sopro gratuito preservado', async 
         await expect(page).toHaveURL(/\/feed$/);
       }
       const username = 'pausa_' + width;
-      expect((await context.request.post(api + '/auth/register', { headers: { Origin: web }, data: {
+      expect((await registerFixture(context.request, api + '/auth/register', { headers: { Origin: web }, data: {
         username, email: username + '@example.test', password: 'BolhaLocal123',
       } })).status()).toBe(201);
       await page.goto('/feed');

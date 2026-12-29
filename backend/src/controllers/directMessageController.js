@@ -9,7 +9,7 @@ const reportModel = require('../models/DirectMessageReport');
 const { storeMessageMedia, deleteMessageMedia, openMessageMedia } = require('../services/directMessageMediaStorage');
 
 const { DirectMessageReport, DIRECT_MESSAGE_REPORT_REASONS, DIRECT_MESSAGE_REPORT_STATUSES } = reportModel;
-const NOTICE = 'As mensagens diretas não são públicas. Administradores do Bolha podem consultar qualquer conversa para fins de segurança e moderação, mesmo sem denúncia. Evite compartilhar senhas, dados bancários ou outras informações sensíveis.';
+const NOTICE = 'As mensagens diretas não são públicas. A equipe autorizada pode consultar mensagens denunciadas para analisar a denúncia. Evite compartilhar senhas, dados bancários ou outras informações sensíveis.';
 const fail = (res, status, message) => res.status(status).json({ message });
 const validId = (value) => mongoose.isObjectIdOrHexString(value);
 const imageSignatureMatches = (file) => {
@@ -426,23 +426,24 @@ exports.searchAdminConversations = async (req, res, next) => {
     const pageSize = 50;
     if (page < 1) return fail(res, 422, 'Página de consulta inválida.');
     if (!reason || reason.length > 500) return fail(res, 422, 'Informe um motivo (máximo 500 caracteres) antes de consultar.');
+    // Staff may inspect only conversations with an unresolved report.
+    const reportedIds = await DirectMessageReport.distinct('conversation', { status: { $in: ['pending', 'in_review'] } });
     let conversations;
     let total = 0;
+    let conversationFilter;
     if (validId(query)) {
-      const found = await Conversation.findById(query).populate('participants', 'username avatarUrl').lean();
-      conversations = found ? [found] : [];
-      total = conversations.length;
+      conversationFilter = { _id: { $eq: query, $in: reportedIds } };
     } else {
       const username = query.replace(/^@/, '').toLowerCase();
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return fail(res, 422, 'Informe um @usuário ou ID de conversa válido.');
       const user = await User.findOne({ username }).select('_id').lean();
-      const conversationFilter = user ? { participants: user._id } : { _id: null };
-      [conversations, total] = await Promise.all([
-        Conversation.find(conversationFilter).populate('participants', 'username avatarUrl')
-          .sort({ lastMessageAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize).lean(),
-        Conversation.countDocuments(conversationFilter),
-      ]);
+      conversationFilter = { _id: { $in: reportedIds }, participants: user?._id || null };
     }
+    [conversations, total] = await Promise.all([
+      Conversation.find(conversationFilter).populate('participants', 'username avatarUrl')
+        .sort({ lastMessageAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize).lean(),
+      Conversation.countDocuments(conversationFilter),
+    ]);
     try {
       await Promise.all(conversations.map((conversation) => AccessLog.create({
         administrator: req.user._id, conversation: conversation._id, reason, action: 'search',
@@ -465,6 +466,10 @@ exports.getAdminMessages = async (req, res, next) => {
     if (!reason || reason.length > 500) return fail(res, 422, 'Informe o motivo da consulta (máximo 500 caracteres).');
     const before = req.body?.before;
     if (before && !validId(before)) return fail(res, 422, 'Cursor inválido.');
+    const reports = await DirectMessageReport.find({
+      conversation: req.params.id, status: { $in: ['pending', 'in_review'] },
+    }).select('message').lean();
+    if (!reports.length) return fail(res, 404, 'Não há denúncia aberta para esta conversa.');
     const conversation = await Conversation.findById(req.params.id)
       .populate('participants', 'username avatarUrl').lean();
     if (!conversation) return fail(res, 404, 'Conversa não encontrada.');
@@ -476,7 +481,15 @@ exports.getAdminMessages = async (req, res, next) => {
     } catch {
       return fail(res, 503, 'Não foi possível registrar o acesso administrativo. Nenhuma mensagem foi exibida.');
     }
-    const messages = await readMessagePage(conversation._id, before, null);
+    const now = new Date();
+    const filter = {
+      conversation: conversation._id, _id: { $in: reports.map(report => report.message) },
+      $or: [{ expiresAt: { $gt: now } }, { expiresAt: { $exists: false }, createdAt: { $gt: new Date(now.getTime() - durationMs['24h']) } }],
+    };
+    if (before) filter._id.$lt = before;
+    const docs = await DirectMessage.find(filter).populate('sender', 'username avatarUrl')
+      .sort({ _id: -1 }).limit(30).lean();
+    const messages = docs.reverse().map(message => ({ ...serializeMessage(message, null), mediaUrl: null }));
     return res.json({ conversation: serializeConversation(conversation, req.user._id), messages, nextCursor: messages.length === 30 ? messages[0].id : null });
   } catch (error) { return next(error); }
 };
@@ -498,15 +511,19 @@ exports.getDirectMessageReports = async (req, res, next) => {
     } catch {
       return fail(res, 503, 'Não foi possível registrar o acesso administrativo. Nenhuma mensagem foi exibida.');
     }
-    const reportMessages = await DirectMessage.find({ _id: { $in: reports.map((report) => report.message) } })
-      .populate('sender', 'username').lean();
+    const reportMessages = ['pending', 'in_review'].includes(status) ? await DirectMessage.find({
+      _id: { $in: reports.map((report) => report.message) },
+      $or: [{ expiresAt: { $gt: new Date() } }, { expiresAt: { $exists: false }, createdAt: { $gt: new Date(Date.now() - durationMs['24h']) } }],
+    })
+      .populate('sender', 'username').lean() : [];
     const messagesById = new Map(reportMessages.map((message) => [String(message._id), message]));
     return res.json({ reports: reports.map((report) => ({
-      id: String(report._id), reason: report.reason, details: report.details, status: report.status,
+      id: String(report._id), reason: report.reason,
+      ...(['pending', 'in_review'].includes(status) ? { details: report.details } : {}), status: report.status,
       createdAt: report.createdAt, reporter: report.reporter?.username,
       conversationId: String(report.conversation),
       message: messagesById.has(String(report.message)) ? {
-        content: messagesById.get(String(report.message)).content,
+        content: messagesById.get(String(report.message)).duration === 'once' ? null : messagesById.get(String(report.message)).content,
         sender: messagesById.get(String(report.message)).sender?.username,
         createdAt: messagesById.get(String(report.message)).createdAt,
       } : null,

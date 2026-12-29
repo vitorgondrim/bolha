@@ -28,6 +28,7 @@ const {
 } = require('../setup');
 
 const User = require('../../src/models/User');
+const Bubble = require('../../src/models/Bubble');
 const { socketAuthMiddleware } = require('../../src/middlewares/socketAuthMiddleware');
 const { joinBubbleRoom, leaveBubbleRoom } = require('../../src/utils/socketBubbleRoom');
 
@@ -47,6 +48,7 @@ const createSocketServer = () => {
 
   io.on('connection', (socket) => {
     socket.join(`user_${socket.userId}`);
+    socket.user = { _id: socket.userId };
 
     socket.on('join_bubble', (bubbleId) => {
       joinBubbleRoom(socket, bubbleId);
@@ -132,8 +134,8 @@ describe('Socket.IO — Autenticação de handshake e salas privadas', () => {
     const createdB = await createTestUser({ username: 'bob_socket' });
     userA = createdA.user;
     userB = createdB.user;
-    tokenA = jwt.sign({ id: userA._id }, JWT_SECRET, { expiresIn: '1h' });
-    tokenB = jwt.sign({ id: userB._id }, JWT_SECRET, { expiresIn: '1h' });
+    tokenA = createdA.token;
+    tokenB = createdB.token;
   });
 
   afterAll(async () => {
@@ -152,14 +154,9 @@ describe('Socket.IO — Autenticação de handshake e salas privadas', () => {
   // ------------------------------------------------------------------
   describe('UNIT: socketAuthMiddleware', () => {
     it('anexa socket.userId quando o token de acesso é válido', async () => {
-      const user = await User.create({
-        username: 'unit_user',
-        email: 'unit@example.com',
-        password: 'senha123',
-      });
-      const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1h' });
+      const { user, token } = await createTestUser({ username: 'unit_user', email: 'unit@example.com' });
 
-      const socket = { id: 's1', handshake: { auth: { token }, headers: {} } };
+      const socket = { id: 's1', use: () => {}, handshake: { auth: { token }, headers: {} } };
       let nextErr;
       await new Promise((resolve) => {
         socketAuthMiddleware(socket, (err) => {
@@ -224,15 +221,11 @@ describe('Socket.IO — Autenticação de handshake e salas privadas', () => {
     });
 
     it('aceita token enviado via cookie httpOnly (fallback do frontend)', async () => {
-      const user = await User.create({
-        username: 'cookie_user',
-        email: 'cookie@example.com',
-        password: 'senha123',
-      });
-      const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1h' });
+      const { user, token } = await createTestUser({ username: 'cookie_user', email: 'cookie@example.com' });
 
       const socket = {
         id: 's5',
+        use: () => {},
         handshake: { auth: {}, headers: { cookie: 'token=' + token } },
       };
       let nextErr;
@@ -261,7 +254,7 @@ describe('Socket.IO — Autenticação de handshake e salas privadas', () => {
       });
 
       expect(nextErr).toBeInstanceOf(Error);
-      expect(nextErr.message).toContain('Usuário não encontrado');
+      expect(nextErr.message).toContain('Sessão inválida');
     });
   });
 
@@ -364,6 +357,10 @@ describe('Socket.IO — Autenticação de handshake e salas privadas', () => {
       try {
         const bubbleRoomA = '507f1f77bcf86cd799439011';
         const bubbleRoomB = '507f1f77bcf86cd799439022';
+        await Bubble.create([bubbleRoomA, bubbleRoomB].map(_id => ({
+          _id, author: userA._id, title: 'Sala de teste', content: 'Conteúdo de teste',
+          subject: 'Teste', expiresAt: new Date(Date.now() + 60000),
+        })));
         socketA.emit('join_bubble', bubbleRoomA);
         socketB.emit('join_bubble', bubbleRoomB);
         await new Promise((resolve) => setTimeout(resolve, 150));

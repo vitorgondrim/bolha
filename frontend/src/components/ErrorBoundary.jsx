@@ -10,18 +10,18 @@ import BrandMark from './BrandMark';
 export default class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
 
-  componentDidCatch(error, errorInfo) {
+  componentDidCatch() {
     // Em produção, envia para serviço de error monitoring (Sentry, etc.)
     // Em desenvolvimento, loga no console para debug
     if (import.meta.env.DEV) {
-      console.error('[ErrorBoundary] Erro capturado:', error, errorInfo);
+      console.error('[ErrorBoundary] Falha ao renderizar a página.');
     }
     // TODO: Integrar com Sentry ou serviço similar em produção
     // Sentry.captureException(error, { extra: errorInfo });
@@ -52,22 +52,6 @@ export default class ErrorBoundary extends Component {
                 Ocorreu um erro inesperado. Tente novamente ou volte ao feed.
               </p>
             </div>
-
-            {import.meta.env.DEV && this.state.error && (
-              <div className="rounded-2xl bg-rose-950/50 border border-rose-500/20 p-4 text-left">
-                <p className="text-[10px] font-bold text-rose-400 uppercase tracking-wider mb-2">
-                  Detalhes do erro (dev)
-                </p>
-                <pre className="text-[10px] text-rose-300/70 overflow-x-auto whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
-                  {this.state.error?.message || String(this.state.error)}
-                </pre>
-                {this.state.error?.stack && (
-                  <pre className="text-[9px] text-rose-300/40 overflow-x-auto whitespace-pre-wrap break-words mt-2 max-h-32 overflow-y-auto">
-                    {this.state.error.stack}
-                  </pre>
-                )}
-              </div>
-            )}
 
             <div className="flex gap-3 justify-center">
               <button

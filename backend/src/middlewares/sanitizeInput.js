@@ -98,16 +98,28 @@ const validateRegister = [
     .isEmail().withMessage('Por favor, insira um email válido')
     .customSanitizer(normalizeEmail), // Mantém a normalização igual nos fluxos locais e Google.
 
+  // A senha só é recebida e definida na confirmação do código.
+  validateResultInterceptor
+];
+
+const validateConfirmation = [
+  body('email').trim().isEmail().withMessage('Informe um e-mail válido.').customSanitizer(normalizeEmail),
+  body('code').isString().matches(/^\d{6}$/).withMessage('Informe o código de 6 dígitos.'),
   body('password')
     .custom((value) => {
-      if (!value || value.includes(' ')) {
-        throw new Error('A senha não pode conter espaços em branco.');
+      if (typeof value !== 'string' || !value || /\s/.test(value) || Buffer.byteLength(value, 'utf8') > 72) {
+        throw new Error('Use uma senha sem espaços e com até 72 bytes.');
       }
       return true;
     })
     .isLength({ min: 6 }).withMessage('Senha deve ter no mínimo 6 caracteres')
     .matches(/^(?=.*[a-z])(?=.*\d)/i).withMessage('A senha deve conter pelo menos uma letra e um número'),
   
+  validateResultInterceptor
+];
+
+const validateEmailRequest = [
+  body('email').trim().isEmail().withMessage('Informe um e-mail válido.').customSanitizer(normalizeEmail),
   validateResultInterceptor
 ];
 
@@ -142,5 +154,7 @@ module.exports = {
   validateBubble,
   validateComment,
   validateRegister,
+  validateConfirmation,
+  validateEmailRequest,
   validateLogin
 };

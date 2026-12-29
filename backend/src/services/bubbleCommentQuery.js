@@ -1,4 +1,5 @@
 const Bubble = require('../models/Bubble');
+const { maskAnonymousCommentAuthor } = require('../utils/bubblePrivacy');
 const COMMENT_PAGE_SIZE = 20;
 
 const getBubbleCommentsPage = async (bubbleId, page, viewerId, includeHidden = false, parentId = undefined) => {
@@ -27,9 +28,11 @@ const getBubbleCommentsPage = async (bubbleId, page, viewerId, includeHidden = f
   };
 
   const [result] = await Bubble.aggregate([
-    { $match: { _id: bubbleId } },
+    { $match: { _id: bubbleId, diedAt: null, $expr: { $gt: ['$expiresAt', '$$NOW'] } } },
     {
       $project: {
+        author: 1,
+        isAnonymous: 1,
         commentsCount: { $size: visibleCommentsExpression },
         comments: {
           $let: {
@@ -69,7 +72,7 @@ const getBubbleCommentsPage = async (bubbleId, page, viewerId, includeHidden = f
   });
 
   return {
-    comments,
+    comments: comments.map(comment => maskAnonymousCommentAuthor(comment, result, viewerId)),
     commentsCount: result.commentsCount,
     page,
     hasMore: result.commentsCount > page * COMMENT_PAGE_SIZE,

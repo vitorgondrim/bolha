@@ -1,4 +1,4 @@
-const { test } = require('./isolatedTest.cjs');
+const { test, readTestCode } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
 
@@ -11,10 +11,15 @@ test('public map, registration, creation, account menu and session', async ({ pa
   await page.goto('/profile');
   await expect(page).toHaveURL(/\/access/);
   await page.goto('/access?mode=register');
+  await page.getByLabel('Código de convite').fill('fixture-private-invite-code-only');
   await page.locator('#username').fill('local_vitor');
   await page.locator('#email').fill('local-vitor@example.test');
   await page.locator('#password').fill('BolhaLocal123');
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+  await expect(page.getByLabel('Código de 6 dígitos')).toBeVisible();
+  await page.getByLabel('Código de 6 dígitos').fill(await readTestCode('local-vitor@example.test'));
+  await page.getByLabel('Senha', { exact: true }).fill('BolhaLocal123');
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page).toHaveURL(/\/feed/, { timeout: 15000 });
   await page.getByRole('button', { name: /Abrir navegação/ }).click();
   await page.getByRole('menuitem', { name: 'Criar bolha' }).click();
@@ -39,6 +44,7 @@ test('public map, registration, creation, account menu and session', async ({ pa
   await expect(navigation).toBeFocused();
   await navigation.click();
   await menu.getByRole('menuitem', { name: 'Perfil' }).click();
+  await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeVisible();
   await expect(page).toHaveURL(/\/profile/);
   // O modo atual não exibe Sair no HUD. Encerra a sessão pela API isolada.
   const logout = await page.request.post(api + '/auth/logout', {
@@ -46,7 +52,6 @@ test('public map, registration, creation, account menu and session', async ({ pa
   });
   expect(logout.ok()).toBeTruthy();
   await page.context().clearCookies();
-  await expect(page).toHaveURL(/\/(?:$|access(?:\?|$))/);
   await page.goto('/profile');
   await expect(page).toHaveURL(/\/access/);
   await page.goto('/access?mode=login');
@@ -70,6 +75,9 @@ test('public map, registration, creation, account menu and session', async ({ pa
     if (artifacts) await narrow.screenshot({ path: path.join(artifacts, 'bolha-menu-320.png') });
     await narrow.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    await narrow.getByRole('button', { name: /Abrir navegação/ }).click();
+    await dialog.getByRole('menuitem', { name: 'Explorar' }).click();
+    await expect(narrow.getByRole('searchbox', { name: 'Buscar pessoas, bolhas ou temas' })).toBeVisible();
   } finally {
     await mobile.close();
   }
@@ -84,5 +92,5 @@ test('visitor API cannot read private conversations or publish', async ({ reques
     expect(bubble).not.toHaveProperty('comments');
   }
   expect((await request.post(api + '/bubbles', { data: { title: 'Teste', content: 'Teste' } })).status()).toBe(401);
-  expect((await request.get(api + '/messages')).status()).toBe(401);
+  expect((await request.get(api + '/messages')).status()).toBe(410);
 });

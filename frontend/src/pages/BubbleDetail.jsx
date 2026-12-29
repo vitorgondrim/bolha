@@ -189,6 +189,22 @@ export default function BubbleDetail({ embedded = false }) {
     onBubbleDied: handleBubbleDied,
   });
 
+  useEffect(() => {
+    if (!bolha?.expiresAt) return undefined;
+    const deadline = new Date(bolha.expiresAt).getTime();
+    const expire = () => {
+      setBolha(null);
+      navigate('/feed?notice=bubble-expired', { replace: true });
+    };
+    const check = () => { if (Date.now() >= deadline) expire(); };
+    const timer = setTimeout(expire, Math.max(0, deadline - Date.now()));
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [bolha?.expiresAt, navigate]);
+
   // Recarrega dados completos do servidor (usado apenas em ações do usuário)
   const recarregar = async () => {
     try {
@@ -218,6 +234,8 @@ export default function BubbleDetail({ embedded = false }) {
       </DetailFrame>
     );
   }
+
+  if (bolha?.diedAt || (bolha?.expiresAt && new Date(bolha.expiresAt).getTime() <= timeNow)) return null;
 
   if (erro || !bolha) {
     return (

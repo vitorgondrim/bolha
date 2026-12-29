@@ -45,7 +45,7 @@ describe('errorHandler', () => {
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secretLikeDetails);
   });
 
-  it('preserves expected client error messages', () => {
+  it('does not echo raw client exception messages', () => {
     process.env.NODE_ENV = 'production';
     const response = createResponse();
 
@@ -57,6 +57,6 @@ describe('errorHandler', () => {
     );
 
     expect(response.statusCode).toBe(400);
-    expect(response.body.message).toBe('Identificador inválido.');
+    expect(response.body.message).not.toContain('Identificador inválido.');
   });
 });

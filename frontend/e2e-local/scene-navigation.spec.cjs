@@ -1,3 +1,4 @@
+const { registerFixture, readTestCode } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect, request: playwrightRequest } = require('@playwright/test');
 const path = require('node:path');
@@ -8,10 +9,15 @@ const web = `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`;
 test('mapa, conversa e comentário mantêm a cadeia real em desktop e celular', async ({ page }) => {
   test.setTimeout(60000);
   await page.goto('/access?mode=register');
+  await page.getByLabel('Código de convite').fill('fixture-private-invite-code-only');
   await page.locator('#username').fill('scene_local');
   await page.locator('#email').fill('scene-local@example.test');
   await page.locator('#password').fill('BolhaLocal123');
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+  await expect(page.getByLabel('Código de 6 dígitos')).toBeVisible();
+  await page.getByLabel('Código de 6 dígitos').fill(await readTestCode('scene-local@example.test'));
+  await page.getByLabel('Senha', { exact: true }).fill('BolhaLocal123');
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page).toHaveURL(/\/feed/, { timeout: 15000 });
   async function create(title, subject, content, client = page.request) {
     const response = await client.post(api + '/bubbles', { headers: { Origin: web }, data: { title, subject, content } });
@@ -22,7 +28,7 @@ test('mapa, conversa e comentário mantêm a cadeia real em desktop e celular', 
   const other = await playwrightRequest.newContext({ extraHTTPHeaders: { Origin: web } });
   let b;
   try {
-    const registered = await other.post(api + '/auth/register', { data: { username: 'scene_sport', email: 'scene-sport@example.test', password: 'BolhaLocal123' } });
+    const registered = await registerFixture(other, api + '/auth/register', { data: { username: 'scene_sport', email: 'scene-sport@example.test', password: 'BolhaLocal123' } });
     expect(registered.status()).toBe(201);
     b = await create('Piada do elevador', 'Humor', 'Um elevador entrou numa conversa sobre elevadores.', other);
   } finally { await other.dispose(); }

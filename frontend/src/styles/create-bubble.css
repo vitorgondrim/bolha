@@ -471,3 +471,29 @@
   .create-bubble-page__fields { gap: .4rem; }
   .create-bubble-page__message textarea:focus { height: 4.5rem; }
 }
+
+/* Desktop header controls follow the Explore page's edge alignment. */
+@media (min-width: 601px) {
+  .create-bubble-page__help {
+    position: fixed;
+    top: clamp(1rem, 3vw, 3rem);
+    left: max(clamp(1rem, 3vw, 3rem), calc((100vw - 86rem) / 2));
+  }
+  .create-bubble-page__help button,
+  .create-bubble-page__close {
+    min-height: 2.75rem;
+    padding: .4rem .65rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #bcd9ca;
+    font-size: .85rem;
+  }
+  .create-bubble-page__help button:hover,
+  .create-bubble-page__close:hover { color: #91d5c0; }
+  .create-bubble-page__help button:focus-visible,
+  .create-bubble-page__close:focus-visible {
+    outline: 2px solid #b1ecd0;
+    outline-offset: 3px;
+  }
+}

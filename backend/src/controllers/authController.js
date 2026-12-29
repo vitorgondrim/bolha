@@ -10,6 +10,11 @@ const User = require('../models/User');
 const RefreshSession = require('../models/RefreshSession');
 const logger = require('../utils/logger');
 const normalizeEmail = require('../utils/normalizeEmail');
+const bcrypt = require('bcryptjs');
+const { isVerifiedAccount, sessionMatchesAccount } = require('../utils/accountSecurity');
+const { issueChallenge, consumeChallenge } = require('../services/emailChallenges');
+const oauthStore = require('../services/oauthSessionStore');
+const { inviteRequired } = require('../utils/inviteAccess');
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const GOOGLE_TOKEN_ERROR_CODES = new Set([
@@ -25,21 +30,21 @@ const GOOGLE_TOKEN_ERROR_CODES = new Set([
 // FUNÇÕES AUXILIARES DE TOKEN (SÊNIOR: Segredos Isolados)
 // ============================================================
 
-const generateToken = (userId) => {
+const generateToken = (user, sessionId) => {
   return jwt.sign(
-    { id: userId, type: 'access' },
+    { id: user._id, type: 'access', av: user.authVersion ?? 0, sid: sessionId },
     process.env.JWT_SECRET,
     { expiresIn: '15m' }
   );
 };
 
-const generateRefreshToken = (userId, sessionId, tokenId) => {
+const generateRefreshToken = (user, sessionId, tokenId) => {
   // [SEGURANÇA] Chave OBRIGATORIAMENTE diferente do access token.
   // Se JWT_REFRESH_SECRET não estiver definido, o authMiddleware falha
   // com erro crítico e o servidor não sobe — esse fallback NUNCA deve ser usado.
   const refreshSecret = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
   return jwt.sign(
-    { id: userId, type: 'refresh', sid: sessionId, jti: tokenId },
+    { id: user._id, type: 'refresh', sid: sessionId, jti: tokenId, av: user.authVersion ?? 0 },
     refreshSecret,
     { expiresIn: '7d' }
   );
@@ -69,20 +74,41 @@ const constantTimeCompare = (a, b) => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
-const createRefreshSessionToken = async (userId) => {
+const createRefreshSessionToken = async (user) => {
   const sessionId = crypto.randomBytes(32).toString('hex');
   const tokenId = crypto.randomBytes(16).toString('hex');
-  const token = generateRefreshToken(userId, sessionId, tokenId);
+  const token = generateRefreshToken(user, sessionId, tokenId);
 
   await RefreshSession.create({
-    user: userId,
+    user: user._id,
     sessionId,
     currentTokenId: tokenId,
     currentTokenHash: hashRefreshToken(token),
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
   });
 
-  return token;
+  return { token, sessionId };
+};
+
+const establishSession = async (res, user) => {
+  const { token, sessionId } = await createRefreshSessionToken(user);
+  setTokenCookie(res, generateToken(user, sessionId));
+  setTokenCookie(res, token, true);
+};
+
+const sendChallengeResult = (res, result) => res.status(result.status).json({
+  success: result.status === 202, requiresEmailConfirmation: result.status === 202, message: result.message,
+  ...(result.expiresInMs != null ? { expiresInMs: result.expiresInMs, resendInMs: result.resendInMs } : {}),
+  ...(result.retryAfterMs != null ? { retryAfterMs: result.retryAfterMs } : {}),
+});
+
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email, commonThemes: user.commonThemes });
+const canSelfRecover = (user) => (user.role ?? 'user') === 'user' &&
+  (user.authProvider === 'local' || (user.authProvider === 'google' && Boolean(user.password)));
+
+const revokeAccountSessions = async (req, id) => {
+  await RefreshSession.updateMany({ user: id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  req.io?.in?.(`user_${id}`).disconnectSockets(true);
 };
 
 const clearAuthCookies = (res) => {
@@ -146,51 +172,76 @@ const setTokenCookie = (res, token, isRefresh = false) => {
 // ============================================================
 exports.register = async (req, res, next) => {
   try {
-    const { username, email, password } = req.body;
-
-    if (!username || !email || !password) {
-      return res.status(400).json({ message: 'Todos os campos são obrigatórios.' });
-    }
-
-    const sanitizedEmail = normalizeEmail(email);
-    const sanitizedUsername = username.trim().toLowerCase();
-
-    // Consulta atômica otimizada
-    const userExists = await User.findOne({ 
-      $or: [{ email: sanitizedEmail }, { username: sanitizedUsername }] 
-    }).lean();
-    
-    if (userExists) {
-      const field = userExists.email === sanitizedEmail ? 'E-mail' : 'Nome de usuário';
-      return res.status(400).json({ message: `${field} já está em uso.` });
-    }
-
-    const newUser = await User.create({
-      username: sanitizedUsername,
-      email: sanitizedEmail,
-      password,
-      authProvider: 'local',
-    });
-
-    const accessToken = generateToken(newUser._id);
-    const refreshToken = await createRefreshSessionToken(newUser._id);
-    
-    setTokenCookie(res, accessToken, false);
-    setTokenCookie(res, refreshToken, true);
-
-    return res.status(201).json({
-      success: true,
-      message: '🎉 Conta criada com sucesso!',
-      user: {
-        id: newUser._id,
-        username: newUser.username,
-        email: newUser.email,
-        commonThemes: newUser.commonThemes,
-      },
-    });
+    const email = normalizeEmail(req.body.email);
+    const username = req.body.username.trim().toLowerCase();
+    if (await User.exists({ email })) return res.status(409).json({ message: 'Este e-mail já tem uma conta. Entre ou use a recuperação de senha.' });
+    if (await User.exists({ username })) return res.status(409).json({ message: 'Nome de usuário já está em uso.' });
+    return sendChallengeResult(res, await issueChallenge({ email, username, purpose: 'register' }));
   } catch (error) {
     return next(error);
   }
+};
+
+exports.confirmEmail = async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body.email);
+    const challenge = await consumeChallenge(email, 'register', req.body.code);
+    if (!challenge) return res.status(400).json({ message: 'Código inválido ou expirado. Peça outro código se necessário.' });
+    let user;
+    try {
+      user = await User.create({ email, username: challenge.username, password: req.body.password,
+        authProvider: 'local', emailVerifiedAt: new Date() });
+    } catch (error) {
+      if (error.code === 11000) return res.status(409).json({ message: 'E-mail ou usuário já está em uso. Reinicie o cadastro.' });
+      throw error;
+    }
+    await establishSession(res, user);
+    return res.status(201).json({ success: true, user: publicUser(user) });
+  } catch (error) { return next(error); }
+};
+
+exports.resendCode = async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body.email);
+    const pending = await require('../models/EmailVerification').findOne({ email });
+    if (!pending) return res.status(400).json({ message: 'Solicite um novo código pelo cadastro ou recuperação.' });
+    const account = pending.accountId ? await User.findById(pending.accountId) : null;
+    if (pending.purpose === 'recover' && (!account || !canSelfRecover(account) || (account.authVersion ?? 0) !== pending.accountVersion)) {
+      return res.status(400).json({ message: 'Solicite a recuperação novamente.' });
+    }
+    return sendChallengeResult(res, await issueChallenge({ email, username: pending.username, purpose: pending.purpose, account }));
+  } catch (error) { return next(error); }
+};
+
+exports.requestRecovery = async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body.email);
+    const user = await User.findOne({ email });
+    if (!user || !canSelfRecover(user)) {
+      return res.status(400).json({ message: 'Não foi possível recuperar por aqui. Use Google ou procure o suporte, especialmente para contas da equipe.' });
+    }
+    return sendChallengeResult(res, await issueChallenge({ email, username: user.username, purpose: 'recover', account: user }));
+  } catch (error) { return next(error); }
+};
+
+exports.confirmRecovery = async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body.email);
+    const challenge = await consumeChallenge(email, 'recover', req.body.code);
+    if (!challenge?.accountId) return res.status(400).json({ message: 'Código inválido ou expirado.' });
+    const user = await User.findById(challenge.accountId);
+    if (!user || !canSelfRecover(user) || (user.authVersion ?? 0) !== challenge.accountVersion) {
+      return res.status(400).json({ message: 'Conta indisponível para recuperação. Procure o suporte.' });
+    }
+    const password = await bcrypt.hash(req.body.password, 12);
+    const updated = await User.findOneAndUpdate({ _id: user._id, role: { $in: ['user', null] },
+      $or: [{ authVersion: challenge.accountVersion }, ...(challenge.accountVersion === 0 ? [{ authVersion: { $exists: false } }] : [])] },
+    { $set: { password, authProvider: 'local', emailVerifiedAt: new Date() }, $unset: { googleId: 1 }, $inc: { authVersion: 1 } },
+    { returnDocument: 'after' });
+    if (!updated) return res.status(409).json({ message: 'A conta mudou. Solicite a recuperação novamente.' });
+    await revokeAccountSessions(req, user._id);
+    return res.status(200).json({ success: true, message: 'Senha atualizada. Entre com a nova senha.' });
+  } catch (error) { return next(error); }
 };
 
 // ============================================================
@@ -215,6 +266,9 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({ message: 'E-mail/@usuário ou senha incorretos.' });
     }
 
+    if (!isVerifiedAccount(user)) {
+      return res.status(403).json({ message: 'Esta conta precisa confirmar a titularidade. Use a recuperação de senha ou procure o suporte.' });
+    }
     if (user.authProvider === 'google') {
       return res.status(401).json({ 
         message: '⚠️ Esta conta foi cadastrada via Google. Use o botão "Continuar com Google".'
@@ -226,11 +280,7 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({ message: 'E-mail/@usuário ou senha incorretos.' });
     }
 
-    const accessToken = generateToken(user._id);
-    const refreshToken = await createRefreshSessionToken(user._id);
-    
-    setTokenCookie(res, accessToken, false);
-    setTokenCookie(res, refreshToken, true);
+    await establishSession(res, user);
 
     return res.status(200).json({
       success: true,
@@ -267,7 +317,7 @@ exports.refreshToken = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.id).lean();
-    if (!user) {
+    if (!sessionMatchesAccount(user, decoded)) {
       return rejectRefresh(res, 'Sessão inválida ou expirada.');
     }
 
@@ -293,7 +343,7 @@ exports.refreshToken = async (req, res, next) => {
     }
 
     const newTokenId = crypto.randomBytes(16).toString('hex');
-    const newRefreshToken = generateRefreshToken(user._id, session.sessionId, newTokenId);
+    const newRefreshToken = generateRefreshToken(user, session.sessionId, newTokenId);
     const rotatedSession = await RefreshSession.findOneAndUpdate(
       {
         _id: session._id,
@@ -321,7 +371,7 @@ exports.refreshToken = async (req, res, next) => {
       return rejectRefresh(res, 'Sessão inválida ou expirada.');
     }
 
-    const newAccessToken = generateToken(user._id);
+    const newAccessToken = generateToken(user, session.sessionId);
     setTokenCookie(res, newAccessToken, false);
     setTokenCookie(res, newRefreshToken, true);
 
@@ -352,6 +402,7 @@ exports.logout = async (req, res, next) => {
             { user: decoded.id, sessionId: decoded.sid, revokedAt: null },
             { $set: { revokedAt: new Date() } }
           );
+          req.io?.in?.(`session_${decoded.sid}`).disconnectSockets(true);
         }
       } catch (error) {
         if (!['TokenExpiredError', 'JsonWebTokenError', 'NotBeforeError'].includes(error.name)) {
@@ -383,8 +434,12 @@ exports.googleAuth = async (req, res) => {
   // o fluxo. Isso impede login CSRF via Google OAuth: o callback só é aceito
   // se o state corresponder ao emitido para essa sessão.
   const state = crypto.randomBytes(32).toString('base64url');
+  await oauthStore.issueState(req.sessionID, state);
+  delete req.session.pendingGoogle;
   req.session.googleOAuthState = state;
   req.session.googleOAuthStateExpiresAt = Date.now() + 10 * 60 * 1000; // 10 min
+  req.session.googleOAuthInviteUntil = req.session.googleInviteUntil || 0;
+  req.session.googleInviteUntil = undefined;
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -424,13 +479,15 @@ exports.googleCallback = async (req, res, next) => {
       req.session.googleOAuthStateExpiresAt = undefined;
       return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
     }
-    if (!constantTimeCompare(state, expectedState)) {
+    if (!constantTimeCompare(state, expectedState) || !await oauthStore.consumeState(req.sessionID, state)) {
       req.session.googleOAuthState = undefined;
       req.session.googleOAuthStateExpiresAt = undefined;
       return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
     }
 
     // Consome o state: nao pode ser reutilizado em outro callback
+    const inviteValid = (req.session.googleOAuthInviteUntil || 0) > Date.now();
+    req.session.googleOAuthInviteUntil = undefined;
     req.session.googleOAuthState = undefined;
     req.session.googleOAuthStateExpiresAt = undefined;
 
@@ -497,9 +554,25 @@ exports.googleCallback = async (req, res, next) => {
     }
     const profileName = googleProfile.given_name || googleProfile.name || email.split('@')[0];
 
-    let user = await User.findOne({ $or: [{ googleId }, { email }] });
-
+    let user = await User.findOne({ googleId });
+    if (user && (user.authProvider !== 'google' || user.password)) {
+      return res.redirect(`${frontendUrl}/login?error=google_account_collision`);
+    }
+    if (user && !user.emailVerifiedAt) {
+      if ((user.role ?? 'user') !== 'user') return res.redirect(`${frontendUrl}/login?error=account_review_required`);
+      user = await User.findOneAndUpdate({ _id: user._id, googleId, authProvider: 'google',
+        role: { $in: ['user', null] }, password: { $in: [null, ''] } },
+      { $set: { emailVerifiedAt: new Date() }, $inc: { authVersion: 1 } }, { returnDocument: 'after' });
+      if (!user) return res.redirect(`${frontendUrl}/login?error=account_review_required`);
+      await revokeAccountSessions(req, user._id);
+    }
     if (!user) {
+      if (await User.exists({ email })) return res.redirect(`${frontendUrl}/login?error=google_account_collision`);
+      if (inviteRequired() && !inviteValid) {
+        // Somente a identidade já verificada fica na sessão curta do servidor.
+        req.session.pendingGoogle = { googleId, email, profileName, expiresAt: Date.now() + 10 * 60 * 1000 };
+        return res.redirect(`${frontendUrl}/access?mode=google-register`);
+      }
       const username = await generateUniqueUsername(email, profileName);
       
       // Sênior: Contas Google não salvam nenhuma string de password. Campo nulo por segurança!
@@ -507,24 +580,43 @@ exports.googleCallback = async (req, res, next) => {
         username,
         email,
         googleId,
-        authProvider: 'google'
+        authProvider: 'google',
+        emailVerifiedAt: new Date(),
       });
-    } else if (!user.googleId) {
-      // Vincula a conta Google sem remover a credencial local existente.
-      user.googleId = googleId;
-      await user.save();
     }
 
-    const accessToken = generateToken(user._id);
-    const refreshToken = await createRefreshSessionToken(user._id);
-    
-    setTokenCookie(res, accessToken, false);
-    setTokenCookie(res, refreshToken, true);
+    await establishSession(res, user);
 
     return res.redirect(`${frontendUrl}/auth/google/success`);
     
   } catch (error) {
     logger.error('Erro no fluxo do Google Callback', { errorName: error.name });
     return res.redirect(`${frontendUrl}/login?error=google_auth_failed`);
+  }
+};
+
+exports.completeGoogleRegistration = async (req, res, next) => {
+  try {
+    const pending = req.session?.pendingGoogle;
+    if (!pending || pending.expiresAt <= Date.now()) {
+      if (req.session) delete req.session.pendingGoogle;
+      return res.status(400).json({ message: 'A sessão Google expirou. Entre com Google novamente.' });
+    }
+    // O convite é verificado pelo middleware. Nunca aceite identidade do cliente.
+    if (await User.exists({ $or: [{ googleId: pending.googleId }, { email: pending.email }] })) {
+      delete req.session.pendingGoogle;
+      return res.status(409).json({ message: 'Esta conta já existe. Entre pelo método original.' });
+    }
+    const username = await generateUniqueUsername(pending.email, pending.profileName);
+    const user = await User.create({
+      username, email: pending.email, googleId: pending.googleId,
+      authProvider: 'google', emailVerifiedAt: new Date(),
+    });
+    delete req.session.pendingGoogle;
+    await establishSession(res, user);
+    return res.json({ success: true });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: 'A conta já existe. Tente entrar novamente.' });
+    return next(error);
   }
 };

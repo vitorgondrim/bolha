@@ -1,20 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
 import AuthForm, { GoogleAuthButton } from '../components/AuthForm';
+import GoogleRegistrationInvite from '../components/GoogleRegistrationInvite';
 import { safeDestination } from '../utils/accessDestination';
+
+const oauthMessages = {
+  invite_required: 'Para criar uma conta, informe o convite recebido.',
+  google_account_collision: 'Este e-mail já pertence a uma conta. Entre pelo método original ou recupere o acesso pelo e-mail.',
+  account_review_required: 'Esta conta precisa de revisão pelo suporte antes de entrar.',
+};
 
 export default function Home() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const mode = searchParams.get('mode') === 'register' ? 'register' : 'login';
+  const googleRegistration = searchParams.get('mode') === 'google-register';
   const [opened, setOpened] = useState(Boolean(searchParams.get('mode')));
   const [transitioning, setTransitioning] = useState(false);
-  const [confirmation, setConfirmation] = useState('');
   const [openingChoice, setOpeningChoice] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteError, setInviteError] = useState('');
   const transitionTimer = useRef(null);
   const choiceTimer = useRef(null);
   const keyboardWasOpen = useRef(false);
@@ -24,7 +33,6 @@ export default function Home() {
     choiceTimer.current = null;
     setOpeningChoice('');
     setOpened(true);
-    setConfirmation('');
     const params = new URLSearchParams();
     params.set('mode', nextMode === 'register' ? 'register' : 'login');
     const destination = safeDestination(searchParams.get('returnTo'));
@@ -46,7 +54,6 @@ export default function Home() {
     choiceTimer.current = null;
     setOpeningChoice('');
     setTransitioning(false);
-    setConfirmation('');
     setOpened(false);
     const destination = safeDestination(searchParams.get('returnTo'));
     if (location.pathname === '/') {
@@ -150,16 +157,17 @@ export default function Home() {
             </div>
           ) : (
             <div className="home-entry__form" key="auth-form">
-              {confirmation && <p className="home-entry__confirmation" role="status">{confirmation}</p>}
-              <AuthForm
+              {googleRegistration ? <GoogleRegistrationInvite /> : <AuthForm
                 mode={mode}
+                inviteCode={inviteCode}
+                onInviteChange={value => { setInviteCode(value); setInviteError(''); }}
                 showGoogle={mode === 'register'}
                 showLoginSignup={false}
                 entryRegistration={mode === 'register'}
                 onModeChange={changeMode}
                 onAuthenticated={enterMap}
-                onConfirmationRequired={setConfirmation}
-              />
+                authError={searchParams.get('error') ? (oauthMessages[searchParams.get('error')] || 'Não foi possível entrar com Google. Tente novamente.') : ''}
+              />}
             </div>
           )}
         </div>
@@ -167,7 +175,7 @@ export default function Home() {
       </section>
 
       <footer className={`home-entry__footer${opened && mode === 'login' ? ' home-entry__footer--login' : ''}${opened && mode === 'register' ? ' home-entry__footer--register' : ''}`}>
-        {opened && mode === 'login' && (
+        {opened && !googleRegistration && mode === 'login' && (
           <div className="home-entry__footer-auth">
             <GoogleAuthButton className="home-entry__google-outside" />
             <p className="home-entry__login-signup">
@@ -178,7 +186,8 @@ export default function Home() {
         )}
         {opened && mode === 'register' && (
           <div className="home-entry__register-footer-auth">
-            <GoogleAuthButton className="home-entry__google-outside" />
+            <GoogleAuthButton className="home-entry__google-outside" onError={setInviteError} />
+            {inviteError && <p role="alert">{inviteError}</p>}
             <p className="home-entry__login-signup">
               Já tem uma conta?{' '}
               <button type="button" onClick={() => changeMode('login')}>Entrar</button>
@@ -186,8 +195,8 @@ export default function Home() {
           </div>
         )}
         <nav className="home-entry__legal" aria-label="Informações legais">
-          <a href="#termos">Termos</a>
-          <a href="#privacidade">Privacidade</a>
+          <Link to="/termos">Termos</Link>
+          <Link to="/privacidade">Privacidade</Link>
         </nav>
       </footer>
     </main>

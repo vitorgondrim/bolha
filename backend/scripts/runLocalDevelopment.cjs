@@ -129,6 +129,7 @@ process.once('SIGTERM', () => { cleanup().finally(() => process.exit(0)); });
     );
     const env = {
       ...base, NODE_ENV: 'test', BOLHA_LOCAL_E2E: '1', PORT: '5290',
+      ...(process.env.BOLHA_INVITE_CODE ? { BOLHA_INVITE_CODE: process.env.BOLHA_INVITE_CODE } : {}),
       MONGO_URI: uri, FRONTEND_URL: 'http://127.0.0.1:5291',
       VITE_API_BASE_URL: 'http://127.0.0.1:5290/api',
       JWT_SECRET: crypto.randomBytes(48).toString('hex'),

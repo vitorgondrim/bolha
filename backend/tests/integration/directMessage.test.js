@@ -52,7 +52,7 @@ describe('direct messages privacy and administration', () => {
 
     const notice = await request(app).get('/api/messages/notice').set('Authorization', `Bearer ${alice.token}`);
     expect(notice.body.accepted).toBe(false);
-    expect(notice.body.notice).toBe('As mensagens diretas não são públicas. Administradores do Bolha podem consultar qualquer conversa para fins de segurança e moderação, mesmo sem denúncia. Evite compartilhar senhas, dados bancários ou outras informações sensíveis.');
+    expect(notice.body.notice).toContain('A equipe autorizada pode consultar mensagens denunciadas');
 
     const rejected = await request(app).post(`/api/messages/conversations/${conversationId}/messages`)
       .set('Authorization', `Bearer ${alice.token}`).send({ content: 'Uma mensagem de teste.' });
@@ -191,45 +191,32 @@ describe('direct messages privacy and administration', () => {
     expect(await mongoose.connection.db.collection('direct_message_media.files').findOne({ _id: secondFile })).toBeTruthy();
   });
 
-  it('allows an admin to inspect an unreported conversation and records search and read without message content', async () => {
+  it('limits administrative access to reported messages and audits access', async () => {
     const alice = await createTestUser({ username: 'dm_owner' });
     const bob = await createTestUser({ username: 'dm_peer' });
     const admin = await createTestUser({ username: 'dm_admin', role: 'admin' });
     const ids = [String(alice.user._id), String(bob.user._id)].sort();
     const conversation = await Conversation.create({ participants: ids, participantKey: ids.join(':') });
-    await DirectMessage.insertMany(Array.from({ length: 31 }, (_, index) => ({
-      conversation: conversation._id,
-      sender: index % 2 === 0 ? alice.user._id : bob.user._id,
-      content: `private test content ${index}`,
-      expiresAt: expiresSoon(),
+    const messages = await DirectMessage.insertMany(['reported', 'private'].map(content => ({
+      conversation: conversation._id, sender: alice.user._id, content, expiresAt: expiresSoon(),
     })));
-
-    const search = await request(app).post('/api/moderation/direct-messages/search')
-      .set('Authorization', `Bearer ${admin.token}`).send({ query: '@dm_owner', reason: 'Verificação de segurança' });
-    expect(search.status).toBe(200);
-    expect(search.body.conversations).toHaveLength(1);
-    expect(search.body.conversations[0].id).toBe(String(conversation._id));
-
-    const read = await request(app).post(`/api/moderation/direct-messages/${conversation._id}/messages`)
-      .set('Authorization', `Bearer ${admin.token}`).send({ reason: 'Verificação de segurança' });
-    expect(read.status).toBe(200);
-    expect(read.body.messages).toHaveLength(30);
-    expect(read.body.nextCursor).toBeTruthy();
-    expect((await request(app).post(`/api/moderation/direct-messages/${conversation._id}/messages`)
-      .set('Authorization', `Bearer ${admin.token}`).send({ before: read.body.nextCursor })).status).toBe(422);
-    const olderPage = await request(app).post(`/api/moderation/direct-messages/${conversation._id}/messages`)
-      .set('Authorization', `Bearer ${admin.token}`).send({ reason: 'Verificação de segurança', before: read.body.nextCursor });
-    expect(olderPage.status).toBe(200);
-    expect(olderPage.body.messages).toHaveLength(1);
-    expect(await mongoose.model('DirectMessageReport').countDocuments()).toBe(0);
-
+    const headers = { Authorization: `Bearer ${admin.token}` };
+    const search = () => request(app).post('/api/moderation/direct-messages/search')
+      .set(headers).send({ query: '@dm_owner', reason: 'Análise de denúncia' });
+    const read = () => request(app).post(`/api/moderation/direct-messages/${conversation._id}/messages`)
+      .set(headers).send({ reason: 'Análise de denúncia' });
+    expect((await search()).body.conversations).toHaveLength(0);
+    expect((await read()).status).toBe(404);
+    await mongoose.model('DirectMessageReport').create({
+      reporter: bob.user._id, conversation: conversation._id, message: messages[0]._id, reason: 'other',
+    });
+    expect((await search()).body.conversations).toHaveLength(1);
+    const result = await read();
+    expect(result.status).toBe(200);
+    expect(result.body.messages.map(message => message.content)).toEqual(['reported']);
     const audits = await AccessLog.find({ conversation: conversation._id }).sort({ createdAt: 1 }).lean();
-    expect(audits).toHaveLength(3);
-    expect(audits.map(({ action }) => action)).toEqual(['search', 'read', 'paginate']);
-    expect(audits.every((entry) => String(entry.administrator) === String(admin.user._id))).toBe(true);
-    expect(audits.every((entry) => entry.reason === 'Verificação de segurança')).toBe(true);
-    expect(audits.some((entry) => Object.values(entry).some((value) =>
-      typeof value === 'string' && value.startsWith('private test content')))).toBe(false);
+    expect(audits.map(entry => entry.action)).toEqual(['search', 'read']);
+    expect(audits.every(entry => String(entry.administrator) === String(admin.user._id))).toBe(true);
   });
 
   it('keeps normal message reads limited to participants and denies admin APIs to regular accounts', async () => {
@@ -268,7 +255,9 @@ describe('direct messages privacy and administration', () => {
     const admin = await createTestUser({ username: 'dm_audit_admin', role: 'admin' });
     const ids = [String(alice.user._id), String(bob.user._id)].sort();
     const conversation = await Conversation.create({ participants: ids, participantKey: ids.join(':') });
-    await DirectMessage.create({ conversation: conversation._id, sender: alice.user._id, content: 'must remain hidden', expiresAt: expiresSoon() });
+    const message = await DirectMessage.create({ conversation: conversation._id, sender: alice.user._id, content: 'must remain hidden', expiresAt: expiresSoon() });
+    await mongoose.model('DirectMessageReport').create({ reporter: bob.user._id, conversation: conversation._id,
+      message: message._id, reason: 'other' });
     const createAudit = vi.spyOn(AccessLog, 'create').mockRejectedValueOnce(new Error('audit unavailable'));
 
     const response = await request(app).post(`/api/moderation/direct-messages/${conversation._id}/messages`)

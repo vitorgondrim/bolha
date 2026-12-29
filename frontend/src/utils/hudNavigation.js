@@ -15,7 +15,6 @@ export const getFeedHudDestinations = (isAdmin = false) => {
     { path: '/feed', icon: 'map', label: 'Mapa' },
     { action: 'create', icon: 'create', label: 'Criar bolha' },
     { path: '/explore', icon: 'explore', label: 'Explorar' },
-    { path: '/messages', icon: 'messages', label: 'Mensagens' },
     { path: HUD_PROFILE_PATH, icon: 'profile', label: 'Perfil' },
     { action: 'more', icon: 'more', label: 'Mais opções' },
     ...(isAdmin ? [{ path: '/moderation', icon: 'moderation', label: 'ADM' }] : []),

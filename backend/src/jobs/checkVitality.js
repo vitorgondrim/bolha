@@ -4,6 +4,7 @@ const Bubble = require('../models/Bubble');
 const Notification = require('../models/Notification');
 const SystemLock = require('../models/System');
 const logger = require('../utils/logger');
+const { formatNotificationsForSocket } = require('../utils/notificationPrivacy');
 const { checkAndProcessExpiredBubbles } = require('../services/bubbleService');
 const {
   checkTenMinuteWarning,
@@ -16,6 +17,7 @@ const LOCK_TTL_MS = 5 * 60 * 1000;
 const DAILY_REMINDER_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const instanceId = `pid-${process.pid}-${randomUUID()}`;
 let lastDailyReminderCheckAt = 0;
+let lastRetentionCheckAt = 0;
 
 /** Acquire the shared job lease. Fail closed when coordination is unavailable. */
 const acquireLock = async () => {
@@ -71,7 +73,7 @@ const releaseLock = async () => {
 
 const checkCriticalOxygenWarning = async (io) => {
   const criticalBubbles = await Bubble.aggregate([
-    { $match: { oxygenLevel: { $gt: 0 }, diedAt: null } },
+    { $match: { oxygenLevel: { $gt: 0 }, diedAt: null, expiresAt: { $gt: new Date() } } },
     {
       $addFields: {
         oxygenPercentage: {
@@ -83,7 +85,7 @@ const checkCriticalOxygenWarning = async (io) => {
       },
     },
     { $match: { oxygenPercentage: { $lte: 15 } } },
-    { $project: { author: 1, content: 1, oxygenPercentage: 1 } },
+    { $project: { author: 1, isAnonymous: 1, oxygenPercentage: 1 } },
   ]);
   if (!criticalBubbles.length) return;
 
@@ -100,13 +102,15 @@ const checkCriticalOxygenWarning = async (io) => {
       recipient: bubble.author,
       type: 'critical_oxygen_warning',
       bubbleId: bubble._id,
+      isAnonymousBubble: bubble.isAnonymous === true,
       content: `Sua bolha está com ${Math.round(bubble.oxygenPercentage)}% de oxigênio. Converse para mantê-la viva.`,
     }));
   if (!notifications.length) return;
 
   const created = await Notification.insertMany(notifications, { ordered: false });
-  for (const notification of created) {
-    if (io) io.to(`user_${notification.recipient}`).emit('new_notification', notification);
+  const payloads = io ? await formatNotificationsForSocket(created) : [];
+  for (const [index, notification] of created.entries()) {
+    if (io) io.to(`user_${notification.recipient}`).emit('new_notification', payloads[index]);
   }
 };
 
@@ -144,6 +148,13 @@ const startVitalityWatcher = (io) => {
       await checkTenMinuteWarning(io);
       await checkExpiredBubbles(io);
       await checkCriticalOxygenWarning(io);
+      // A exclusão física permanece desabilitada em produção até aprovação específica.
+      if (['development', 'test'].includes(process.env.NODE_ENV) &&
+        process.env.BUBBLE_RETENTION_CLEANUP_ENABLED === 'true' &&
+        Date.now() - lastRetentionCheckAt >= 15 * 60 * 1000) {
+        await require('./expireBubbleContent').expireBubbleContent();
+        lastRetentionCheckAt = Date.now();
+      }
       if (Date.now() - lastDailyReminderCheckAt >= DAILY_REMINDER_CHECK_INTERVAL_MS) {
         lastDailyReminderCheckAt = Date.now();
         await sendDailyReminder(io);
@@ -158,6 +169,9 @@ const startVitalityWatcher = (io) => {
   };
 
   const interval = setInterval(runCycle, 60 * 1000);
+  if (['development', 'test'].includes(process.env.NODE_ENV) && process.env.BUBBLE_RETENTION_CLEANUP_ENABLED === 'true') {
+    void runCycle();
+  }
   return { interval };
 };
 

@@ -79,7 +79,6 @@ function CreatePageFrame({ embedded, onClose, showTips, onToggleTips, onCloseTip
         <X size={18} aria-hidden="true" /> Fechar
       </button>
       <h1 id="create-bubble-heading">Criar Bolha</h1>
-      <p>Dê vida a uma ideia. Interações renovam o contador até 48h restantes.</p>
     </header>
     {children}
   </section>;

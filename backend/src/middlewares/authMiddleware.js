@@ -7,6 +7,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const logger = require('../utils/logger');
+const { activeSession } = require('../utils/accountSecurity');
 
 // Sênior: Validação na inicialização com chaves ISOLADAS.
 // Em produção, JWT_SECRET e JWT_REFRESH_SECRET são obrigatórios.
@@ -60,9 +61,9 @@ const protect = async (req, res, next) => {
 
     // Campos da sessão e dos contadores usados nas interações protegidas.
     req.user = await User.findById(decoded.id)
-      .select('_id username role email totalSoprosGiven maxBubbleLifeMinutes dailySoprosUsed lastSoproReset verifiedTypes purchasedVerificationExpiresAt directMessageNoticeAcceptedAt');
+      .select('_id username role email authProvider googleId emailVerifiedAt authVersion totalSoprosGiven maxBubbleLifeMinutes dailySoprosUsed lastSoproReset verifiedTypes purchasedVerificationExpiresAt directMessageNoticeAcceptedAt');
 
-    if (!req.user) {
+    if (!(await activeSession(req.user, decoded))) {
       return res.status(401).json({ message: 'Sessão inválida. Usuário não encontrado.' });
     }
 
@@ -98,8 +99,9 @@ const optionalAuth = async (req, res, next) => {
     }
 
     req.user = await User.findById(decoded.id)
-      .select('_id username role email totalSoprosGiven')
+      .select('_id username role email authProvider googleId emailVerifiedAt authVersion totalSoprosGiven')
       .lean();
+    if (!(await activeSession(req.user, decoded))) req.user = undefined;
 
     return next();
   } catch (error) {

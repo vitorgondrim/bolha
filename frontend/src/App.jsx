@@ -17,12 +17,15 @@ import { accessLocation, safeDestination, readGoogleDestination } from './utils/
 
 // Páginas públicas — lazy loaded
 const Home = lazy(() => import('./pages/Home'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
 const Register = lazy(() => import('./pages/Register'));
 const GoogleAuthCallback = lazy(() => import('./pages/GoogleAuthCallback'));
 
 // Páginas privadas — lazy loaded
 const Feed = lazy(() => import('./pages/Feed'));
 const Profile = lazy(() => import('./pages/Profile'));
+const ProfileNotes = lazy(() => import('./pages/ProfileNotes'));
+const NoteModeration = lazy(() => import('./pages/NoteModeration'));
 const BubbleDetail = lazy(() => import('./pages/BubbleDetail'));
 const CreateBubblePage = lazy(() => import('./pages/CreateBubblePage'));
 const Explore = lazy(() => import('./pages/ExploreConstellation'));
@@ -32,7 +35,6 @@ const Moderation = lazy(() => import('./pages/Moderation'));
 const VerificationAdmin = lazy(() => import('./pages/VerificationAdmin'));
 const Verification = lazy(() => import('./pages/Verification'));
 const Wallet = lazy(() => import('./pages/Wallet'));
-const DirectMessages = lazy(() => import('./pages/DirectMessages'));
 
 function HomeEntry() {
   const { signed, loading } = useAuth();
@@ -128,6 +130,7 @@ function LegacyLoginRedirect() {
   const [searchParams] = useSearchParams();
   const params = new URLSearchParams({ mode: searchParams.get('register') === '1' ? 'register' : 'login' });
   const error = searchParams.get('error');
+  if (error) params.set('error', error);
   const returnTo = safeDestination(searchParams.get('returnTo')) || (error ? readGoogleDestination() : null);
   if (returnTo) params.set('returnTo', returnTo);
   const destination = '/access?' + params.toString();
@@ -162,6 +165,8 @@ export default function App() {
       <Routes location={backgroundLocation || location}>
         {/* ROTAS PÚBLICAS */}
         <Route path="/" element={<RootEntry />} />
+        <Route path="/termos" element={<LegalPage kind="terms" />} />
+        <Route path="/privacidade" element={<LegalPage kind="privacy" />} />
         <Route path="/access" element={<HomeEntry />} />
         <Route path="/login" element={<LegacyLoginRedirect />} />
         <Route path="/register" element={IS_LEAN_MODE ? <LegacyRegisterRedirect /> : <Register />} />
@@ -170,19 +175,20 @@ export default function App() {
         {/* Mapa e entrada de Explorar disponíveis para visitantes */}
         <Route path="/feed" element={<Feed />} />
         <Route path="/explore" element={<Explore />} />
+        <Route path="/messages" element={<Navigate to="/feed" replace />} />
+        <Route path="/profile/:username" element={<Profile />} />
+        <Route path="/recados/:username" element={<ProfileNotes />} />
         <Route element={<TemporaryFeatureRoute />}>
           <Route element={<PrivateRoute />}>
             <Route path="/notifications" element={<Notifications />} />
-            <Route path="/messages" element={<DirectMessages />} />
             <Route path="/wallet" element={<Wallet />} />
             <Route path="/verification" element={IS_LEAN_MODE ? <CompactLegacyRedirect /> : <Verification />} />
           </Route>
         </Route>
         {/* ROTAS PRIVADAS */}
-        <Route path="/feed" element={<Feed />} />
         <Route element={<PrivateRoute />}>
           <Route path="/profile" element={<Profile />} />
-          <Route path="/profile/:username" element={<Profile />} />
+          <Route path="/recados-moderacao" element={<NoteModeration />} />
           <Route path="/bubble/:id" element={<BubbleDetail />} />
           <Route path="/create" element={IS_LEAN_MODE ? <CompactCreateRedirect /> : <CreateBubblePage />} />
           <Route path="/leaked" element={IS_LEAN_MODE ? <CompactLegacyRedirect /> : <LegacyTrendingRedirect />} />

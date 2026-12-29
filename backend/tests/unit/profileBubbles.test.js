@@ -1,4 +1,5 @@
 const Bubble = require('../../src/models/Bubble');
+const BubbleArchive = require('../../src/models/BubbleArchive');
 const bubbleController = require('../../src/controllers/bubbleController');
 
 const runProfileRequest = async ({ ownerId, viewerId, expiredCount, activeBubbles = [] }) => {
@@ -11,6 +12,7 @@ const runProfileRequest = async ({ ownerId, viewerId, expiredCount, activeBubble
     lean: vi.fn().mockResolvedValue(activeBubbles),
   };
   vi.spyOn(Bubble, 'find').mockReturnValue(query);
+  vi.spyOn(BubbleArchive, 'aggregate').mockResolvedValue([]);
   vi.spyOn(Bubble, 'countDocuments').mockImplementation(async (filter) => (
     filter.expiresAt?.$lte ? expiredCount : activeBubbles.length
   ));
@@ -32,9 +34,9 @@ describe('profile bubble expiration counts', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ['own profile with several expired bubbles', 'owner', 'owner', 7],
-    ['another profile with one expired bubble', 'other', 'visitor', 1],
-    ['another profile with no expired bubbles', 'empty', 'visitor', 0],
+    ['own profile with several expired bubbles', '111111111111111111111111', '111111111111111111111111', 7],
+    ['another profile with one expired bubble', '222222222222222222222222', '333333333333333333333333', 1],
+    ['another profile with no expired bubbles', '444444444444444444444444', '333333333333333333333333', 0],
   ])('%s', async (_label, ownerId, viewerId, expiredCount) => {
     const activeBubbles = [{ _id: 'living', title: 'Living bubble', expiresAt: new Date(Date.now() + 60_000) }];
     const { body, countFilters } = await runProfileRequest({ ownerId, viewerId, expiredCount, activeBubbles });

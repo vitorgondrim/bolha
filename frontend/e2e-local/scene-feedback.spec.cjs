@@ -1,3 +1,4 @@
+const { registerFixture, readTestCode } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect, request: playwrightRequest } = require('@playwright/test');
 const path = require('node:path');
@@ -33,15 +34,23 @@ for (const width of [1440, 390]) {
   test(`efeitos confirmados e limitados por visita em ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/access?mode=register');
+    await page.getByLabel('Código de convite').fill('fixture-private-invite-code-only');
     await page.locator('#username').fill(`feedback_${width}`);
     await page.locator('#email').fill(`feedback-${width}@example.test`);
     await page.locator('#password').fill('BolhaLocal123');
     await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+    await expect(page.getByLabel('Código de 6 dígitos')).toBeVisible();
+    await page.getByLabel('Código de 6 dígitos').fill(await readTestCode(`feedback-${width}@example.test`));
+    await page.getByLabel('Senha', { exact: true }).fill('BolhaLocal123');
+    expect(await page.getByLabel('Código de 6 dígitos').inputValue()).toHaveLength(6);
+    await expect(page.getByLabel('Senha', { exact: true })).toHaveValue('BolhaLocal123');
+    expect(await page.getByLabel('Código de 6 dígitos').evaluate(el => el.form.checkValidity()), 'formulário de confirmação válido').toBe(true);
+    await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
     await expect(page).toHaveURL(/\/feed/, { timeout: 15000 });
     const author = await playwrightRequest.newContext({ extraHTTPHeaders: { Origin: web } });
     let id;
     try {
-      const registration = await author.post(api + '/auth/register', { data: {
+      const registration = await registerFixture(author, api + '/auth/register', { data: {
         username: `author_${width}`, email: `author-${width}@example.test`, password: 'BolhaLocal123',
       } });
       expect(registration.status()).toBe(201);

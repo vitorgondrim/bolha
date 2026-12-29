@@ -6,7 +6,7 @@ import BubbleHUD from '../components/BubbleHUD';
 import api from '../services/api';
 import useAuth from '../hooks/useAuth';
 
-const NOTICE = 'As mensagens diretas não são públicas. Administradores do Bolha podem consultar qualquer conversa para fins de segurança e moderação, mesmo sem denúncia. Evite compartilhar senhas, dados bancários ou outras informações sensíveis.';
+const NOTICE = 'As mensagens diretas não são públicas. A equipe autorizada pode consultar mensagens denunciadas para analisar a denúncia. Evite compartilhar senhas, dados bancários ou outras informações sensíveis.';
 const REPORT_REASONS = [['spam', 'Spam'], ['harassment', 'Assédio'], ['hate', 'Discurso de ódio'], ['threats', 'Ameaça'], ['sexual', 'Conteúdo sexual'], ['other', 'Outro']];
 const EMPTY_RELATIONSHIP = 'Vocês precisam se seguir para conversar.';
 

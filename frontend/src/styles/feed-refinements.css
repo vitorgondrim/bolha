@@ -872,7 +872,11 @@
   white-space: normal;
 }
 :is(.app-shell--feed, .app-shell--explore) .app-nav-fan__item--disabled { opacity: .8; }
-:is(.app-shell--feed, .app-shell--explore) .app-nav-fan__item small { font-size: .68rem; }
+:is(.app-shell--feed, .app-shell--explore) .app-nav-fan__item small {
+  font-size: .72rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
   :is(.app-shell--feed, .app-shell--explore) .app-nav-fan--more,
   :is(.app-shell--feed, .app-shell--explore) .app-nav-fan--more.app-nav-fan--admin {

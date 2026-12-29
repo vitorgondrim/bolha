@@ -24,7 +24,7 @@ const bubbleSchema = z.object({
     lng: z.number().min(-180).max(180)
   }).optional(),
 
-  isAnonymous: z.boolean().optional().default(false)
+  isAnonymous: z.boolean().refine(value => !value, 'Novas bolhas são públicas e identificadas.').optional().default(false)
 });
 
 module.exports = { bubbleSchema };

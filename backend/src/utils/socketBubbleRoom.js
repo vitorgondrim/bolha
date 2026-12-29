@@ -5,9 +5,17 @@ const normalizeBubbleRoomId = (bubbleId) => {
   return bubbleId.toLowerCase();
 };
 
-const joinBubbleRoom = (socket, bubbleId) => {
+const joinBubbleRoom = async (socket, bubbleId) => {
   const roomId = normalizeBubbleRoomId(bubbleId);
-  if (!roomId) return false;
+  if (!roomId || !socket.userId) return false;
+  const Bubble = require('../models/Bubble');
+  const bubble = await Bubble.findOne({
+    _id: roomId, diedAt: null, $expr: { $gt: ['$expiresAt', '$$NOW'] },
+    ...(socket.user?.role === 'admin' ? {} : {
+      $or: [{ isHiddenByModeration: { $ne: true } }, { author: socket.userId }],
+    }),
+  }).select('_id').lean();
+  if (!bubble || !socket.connected) return false;
   socket.join(roomId);
   return true;
 };

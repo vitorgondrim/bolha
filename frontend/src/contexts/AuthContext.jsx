@@ -47,6 +47,8 @@ export function AuthProvider({ children }) {
       id: userId,
       _id: userId,
       username: fullUser.username,
+      displayName: fullUser.displayName || '',
+      featuredBadges: fullUser.featuredBadges ?? null,
       canChangeUsername: fullUser.canChangeUsername === true,
       role: fullUser.role,
       // email removido do localStorage por segurança
@@ -137,20 +139,29 @@ export function AuthProvider({ children }) {
   // ============================================================
   // FUNÇÃO: register (para AuthForm.jsx)
   // ============================================================
-  const register = useCallback(async (username, email, password) => {
+  const register = useCallback(async (username, email, inviteCode) => {
     try {
-      const payload = { username, email, password };
-      const { data } = await api.post('/auth/register', payload);
+      const { data } = await api.post('/auth/register', { username, email, inviteCode });
+      return { success: true, requiresEmailConfirmation: true, message: data.message,
+        expiresInMs: data.expiresInMs, resendInMs: data.resendInMs };
+    } catch (err) {
+      return {
+        success: false,
+        message: err.response?.data?.message || err.response?.data?.errors?.[0]?.message || 'Registro falhou'
+      };
+    }
+  }, []);
+
+  const confirmRegistration = useCallback(async (email, code, password, inviteCode) => {
+    try {
+      const { data } = await api.post('/auth/confirm-email', { email, code, password, inviteCode });
       const userData = formatUser(data.user);
       localStorage.setItem('@Bolha:user', JSON.stringify(userData));
       setUser(userData);
       await refreshUnreadCount();
       return { success: true };
     } catch (err) {
-      return { 
-        success: false, 
-        message: err.response?.data?.message || 'Registro falhou' 
-      };
+      return { success: false, message: err.response?.data?.message || err.response?.data?.errors?.[0]?.message || 'Não foi possível confirmar o código.' };
     }
   }, [refreshUnreadCount]);
 
@@ -330,6 +341,7 @@ export function AuthProvider({ children }) {
     signed: !!user,
     login,
     register,
+    confirmRegistration,
     logout,
     refreshUser,
     revalidateAuth,
@@ -339,7 +351,7 @@ export function AuthProvider({ children }) {
     socket,
     unreadCount,
     subscribeToNotifications,
-  }), [user, loading, login, register, logout, refreshUser, revalidateAuth, authenticate, fetchProfile, refreshUnreadCount, socket, unreadCount, subscribeToNotifications]);
+  }), [user, loading, login, register, confirmRegistration, logout, refreshUser, revalidateAuth, authenticate, fetchProfile, refreshUnreadCount, socket, unreadCount, subscribeToNotifications]);
 
   return (
     <AuthContext.Provider value={value}>

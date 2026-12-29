@@ -705,10 +705,11 @@
 /* The choice screen is a quiet continuation of the map, not a welcome page. */
 .home-access-selection {
   display: grid;
+  --entry-center-glow-size: 30rem 24rem;
   min-height: 100dvh;
   place-items: center;
   background:
-    radial-gradient(ellipse 30rem 24rem at 50% 50%, rgba(115, 182, 152, .09), transparent 76%),
+    radial-gradient(ellipse var(--entry-center-glow-size) at 50% 50%, rgba(115, 182, 152, .09), transparent 76%),
     radial-gradient(ellipse 26rem 34rem at 24% 52%, rgba(95, 155, 158, .07), transparent 76%),
     radial-gradient(ellipse 26rem 34rem at 76% 52%, rgba(127, 131, 173, .065), transparent 76%);
 }

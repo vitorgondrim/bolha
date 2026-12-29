@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
 const Bubble = require('../models/Bubble');
+const BubbleArchive = require('../models/BubbleArchive');
 const User = require('../models/User');
 const { calculateBadges } = require('../utils/badgeUtils');
 const { formatUserResponse } = require('../utils/formatUserResponse');
-const { maskAnonymousBubbleAuthor, maskAnonymousBubbleAuthors } = require('../utils/bubblePrivacy');
-const { activeCycleCondition, withActiveCycle } = require('../utils/bubbleLifecycle');
+const { maskAnonymousBubbleAuthor, maskAnonymousBubbleAuthors, maskAnonymousCommentAuthor } = require('../utils/bubblePrivacy');
+const { activeCycleCondition, withActiveCycle, withLiveRead } = require('../utils/bubbleLifecycle');
 const { COMMENT_PAGE_SIZE, getBubbleCommentsPage } = require('../services/bubbleCommentQuery');
 
 // ============================================================
@@ -25,7 +26,7 @@ const buildParentChain = async (bubble, viewerId, includeHidden) => {
         ],
       };
     const parent = await Bubble.findOne(withActiveCycle({ _id: current.parentBubble, ...visibilityFilter }))
-      .populate('author', 'username')
+      .populate('author', 'username displayName avatarUrl')
       .select('content author parentBubble createdAt isAnonymous isHiddenByModeration')
       .lean();
     if (!parent) break;
@@ -38,8 +39,8 @@ const buildParentChain = async (bubble, viewerId, includeHidden) => {
 
 exports.getBubbleById = async (req, res, next) => {
   try {
-    const bubble = await Bubble.findById(req.params.id)
-      .populate('author', 'username')
+    const bubble = await Bubble.findOne(withLiveRead({ _id: req.params.id }))
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments');
 
     const viewerId = req.user?._id;
@@ -82,7 +83,7 @@ exports.getBubbleById = async (req, res, next) => {
       ...activeCycleCondition(),
       ...childVisibilityFilter,
     })
-      .populate('author', 'username')
+      .populate('author', 'username displayName avatarUrl')
       .select('-comments')
       .sort({ createdAt: -1 })
       .limit(10)
@@ -108,7 +109,7 @@ exports.getBubbleComments = async (req, res, next) => {
       return res.status(400).json({ message: 'Página de comentários inválida.' });
     }
 
-    const bubble = await Bubble.findById(req.params.id)
+    const bubble = await Bubble.findOne(withLiveRead({ _id: req.params.id }))
       .select('expiresAt diedAt author isHiddenByModeration')
       .lean();
 
@@ -140,8 +141,8 @@ exports.getBubbleComments = async (req, res, next) => {
 // O contexto é lido da mesma bolha e respeita a visibilidade de cada comentário.
 exports.getBubbleComment = async (req, res, next) => {
   try {
-    const bubble = await Bubble.findById(req.params.id)
-      .select('comments expiresAt diedAt author isHiddenByModeration').lean();
+    const bubble = await Bubble.findOne(withLiveRead({ _id: req.params.id }))
+      .select('comments expiresAt diedAt author isAnonymous isHiddenByModeration').lean();
     const viewer = String(req.user?._id);
     const admin = req.user?.role === 'admin';
     if (!bubble || bubble.diedAt || bubble.expiresAt <= new Date() ||
@@ -167,7 +168,8 @@ exports.getBubbleComment = async (req, res, next) => {
       ({ _id, author, text, createdAt, parentCommentId: parentCommentId || null });
     const context = [comment, ...ancestors].map(publicComment);
     await Bubble.populate(context, { path: 'author', select: 'username' });
-    return res.json({ comment: context[0], ancestors: context.slice(1) });
+    const sanitized = context.map(item => maskAnonymousCommentAuthor(item, bubble, req.user?._id));
+    return res.json({ comment: sanitized[0], ancestors: sanitized.slice(1) });
   } catch (error) {
     return next(error);
   }
@@ -195,6 +197,7 @@ exports.getProfile = async (req, res, next) => {
     return res.json({
         user: {
           ...formatUserResponse(user, hasLeakedBubble),
+          receivedInteractions: await require('../services/profileInteractionHistory').safeReceivedProfileCounts(user._id),
           canChangeUsername: user.authProvider === 'google' && user.usernameChangeUsed !== true,
         },
       activeBubbles: maskAnonymousBubbleAuthors(activeBubbles, req.user._id),
@@ -231,15 +234,20 @@ exports.getUserBubbles = async (req, res, next) => {
       .limit(limit)
       .lean();
       
-    const [total, expiredCount] = await Promise.all([
+    const [total, expiredCount, archivedOnly] = await Promise.all([
       Bubble.countDocuments(query),
       Bubble.countDocuments({ ...visibilityQuery, expiresAt: { $lte: now } }),
+      BubbleArchive.aggregate([
+        { $match: { ...visibilityQuery, author: new mongoose.Types.ObjectId(userId), expiredAt: { $lte: now } } },
+        { $lookup: { from: Bubble.collection.name, localField: '_id', foreignField: '_id', as: 'source' } },
+        { $match: { source: { $size: 0 } } }, { $count: 'count' },
+      ]),
     ]);
     return res.json({
       page,
       totalPages: Math.ceil(total / limit),
       total,
-      expiredCount,
+      expiredCount: expiredCount + (archivedOnly[0]?.count || 0),
       bubbles: maskAnonymousBubbleAuthors(bubbles, req.user?._id),
     });
   } catch (error) {

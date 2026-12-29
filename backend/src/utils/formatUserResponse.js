@@ -4,28 +4,43 @@ const {
   POPULAR_VERIFICATION_THRESHOLD,
 } = require('../services/verificationService');
 
-const formatUserResponse = (userDoc, hasLeakedBubble = false) => {
-  const userObj = userDoc && typeof userDoc.toObject === 'function'
-    ? userDoc.toObject()
-    : { ...(userDoc || {}) };
+const pick = (source, keys) => Object.fromEntries(keys
+  .filter(key => source[key] !== undefined)
+  .map(key => [key, source[key]]));
 
-  const result = { ...userObj };
-  delete result.password;
-  delete result.email;
-  delete result.googleId;
-  delete result.authProvider;
-  delete result.usernameChangeUsed;
-  delete result.verificationHistory;
-  delete result.verifiedTypes;
-  delete result.purchasedVerificationExpiresAt;
-  if (!result.id && result._id) {
-    result.id = result._id.toString();
-  }
+const publicFields = [
+  '_id', 'id', 'username', 'displayName', 'avatarUrl', 'coverUrl', 'bio',
+  'commonThemes', 'pinnedBadge', 'featuredBadges', 'createdAt',
+  'followersCount', 'followingCount', 'totalBubblesCreated',
+];
+const ownFields = [
+  ...publicFields, 'role', 'dailySoprosUsed', 'lastSoproReset', 'soprosPurchased',
+  'timesLeaked', 'totalSoprosGiven', 'maxBubbleLifeMinutes',
+  'directMessageNoticeAcceptedAt', 'updatedAt',
+];
+const asObject = doc => typeof doc?.toObject === 'function' ? doc.toObject() : (doc || {});
 
+const formatPublicUserResponse = (doc, publicBubbleCount) => {
+  const source = asObject(doc);
+  const result = pick(source, publicFields);
+  if (result._id) result.id = String(result._id);
+  if (publicBubbleCount !== undefined) result.totalBubblesCreated = publicBubbleCount;
+  result.bubblesCreated = result.totalBubblesCreated || 0;
+  result.followerCount = result.followersCount || 0;
+  result.followingCount = result.followingCount || 0;
+  result.verificationTypes = getVerificationTypes(source);
+  return result;
+};
+
+// Only use this projection for the authenticated account itself or authorized staff.
+const formatUserResponse = (doc, hasLeakedBubble = false) => {
+  const source = asObject(doc);
+  const result = pick(source, ownFields);
+  if (result._id) result.id = String(result._id);
   return {
     ...result,
-    verificationTypes: getVerificationTypes(userObj),
-    popularityScore: calculatePopularityScore(userObj),
+    verificationTypes: getVerificationTypes(source),
+    popularityScore: calculatePopularityScore(source),
     popularityThreshold: POPULAR_VERIFICATION_THRESHOLD,
     bubblesCreated: result.totalBubblesCreated || 0,
     leaksCount: result.timesLeaked || 0,
@@ -36,4 +51,4 @@ const formatUserResponse = (userDoc, hasLeakedBubble = false) => {
   };
 };
 
-module.exports = { formatUserResponse };
+module.exports = { formatUserResponse, formatPublicUserResponse };

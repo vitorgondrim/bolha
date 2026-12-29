@@ -10,12 +10,25 @@ const normalizeTheme = (theme) => theme
   .replace(/[^\p{L}\p{N}]+/gu, ' ')
   .trim();
 
-const validateProfileUpdate = (body, { existingThemes = [] } = {}) => {
+const validateProfileUpdate = (body, { existingThemes = [], unlockedBadgeIds = [] } = {}) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { error: 'Dados de perfil inválidos.' };
   }
 
   const updateData = {};
+  if (Object.hasOwn(body, 'displayName')) {
+    if (typeof body.displayName !== 'string' || Array.from(body.displayName.trim()).length > 40 || /[\r\n\t]/.test(body.displayName)) {
+      return { error: 'O nome de exibição deve ter até 40 caracteres e uma linha.' };
+    }
+    updateData.displayName = body.displayName.trim();
+  }
+  if (Object.hasOwn(body, 'featuredBadges')) {
+    const ids = body.featuredBadges;
+    if (!Array.isArray(ids) || ids.length > 3 || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !unlockedBadgeIds.includes(id))) {
+      return { error: 'Escolha até 3 conquistas diferentes já desbloqueadas.' };
+    }
+    updateData.featuredBadges = ids;
+  }
 
   if (Object.hasOwn(body, 'username')) {
     if (typeof body.username !== 'string') {

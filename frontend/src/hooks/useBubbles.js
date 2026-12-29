@@ -6,7 +6,8 @@
 // ============================================================
 
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useMemo } from 'react';
+import { useLiveBubbles } from './useLiveBubbles';
 import { useInView } from 'react-intersection-observer';
 import api from '../services/api';
 
@@ -76,7 +77,8 @@ export function useBubbles({ autoLoad = true, publicView = false, viewerId = nul
   }, [autoLoad, inView, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // 🔥 Achata todas as páginas em um array único de bolhas
-  const bubbles = data?.pages.flatMap((page) => page.bubbles ?? []) ?? [];
+  const cachedBubbles = useMemo(() => data?.pages.flatMap((page) => page.bubbles ?? []) ?? [], [data]);
+  const bubbles = useLiveBubbles(cachedBubbles);
 
   /**
    * Invalida o cache e força refetch (ex: após criar bolha)

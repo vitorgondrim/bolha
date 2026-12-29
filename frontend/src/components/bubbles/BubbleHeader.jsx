@@ -14,10 +14,10 @@ export default function BubbleHeader({ bubble, formatRemainingText, pressureLeve
       <div>
         <div className="flex items-center gap-2 text-slate-300 text-sm">
           <span
-            className="font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer transition-colors"
+            className={`font-semibold text-cyan-300 ${bubble.author?._id && bubble.author.username !== 'Anônimo' ? 'hover:text-cyan-200 cursor-pointer' : ''} transition-colors`}
             onClick={(e) => {
               e.stopPropagation();
-              if (bubble.author?.username) navigate(`/profile/${bubble.author.username}`);
+              if (bubble.author?._id && bubble.author.username !== 'Anônimo') navigate(`/profile/${bubble.author.username}`);
             }}
           >
             @{bubble.author?.username || 'Anônimo'}

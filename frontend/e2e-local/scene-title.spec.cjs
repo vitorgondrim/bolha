@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
@@ -14,7 +15,7 @@ const titles = [
 for (const width of [1440, 390, 320]) {
   test(`títulos completos e legíveis em ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const registered = await page.request.post(api + '/auth/register', {
+    const registered = await registerFixture(page.request, api + '/auth/register', {
       headers: { Origin: web },
       data: { username: `title_${width}`, email: `title-${width}@example.test`, password: 'BolhaLocal123' },
     });

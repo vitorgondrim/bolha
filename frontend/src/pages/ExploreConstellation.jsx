@@ -7,6 +7,7 @@ import ExploreMapStage from '../components/ExploreMapStage';
 import api from '../services/api';
 import useAuth from '../hooks/useAuth';
 import { accessLocation } from '../utils/accessDestination';
+import { useLiveBubbles } from '../hooks/useLiveBubbles';
 import '../styles/explore-constellation.css';
 
 const icons = { person: UserRound, bubble: MessageCircle, theme: Tag, text: Search };
@@ -75,11 +76,12 @@ export default function ExploreConstellation() {
     getNextPageParam: (last, pages) => last.hasMore ? pages.length + 1 : undefined,
     staleTime: 20000,
   });
-  const results = useMemo(() => {
+  const cachedResults = useMemo(() => {
     if (!signed || !search.data) return [];
     return search.data.pages.flatMap((page, index) => interleave(page, term, scope)
       .filter(item => index === 0 || item.type !== 'text'));
   }, [signed, search.data, term, scope]);
+  const results = useLiveBubbles(cachedResults);
   const changeQuery = value => {
     setQuery(value);
     const next = new URLSearchParams();

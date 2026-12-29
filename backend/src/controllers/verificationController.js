@@ -2,7 +2,12 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const VerificationSubscription = require('../models/VerificationSubscription');
 const walletController = require('./walletController');
-const { formatUserResponse } = require('../utils/formatUserResponse');
+const { formatPublicUserResponse } = require('../utils/formatUserResponse');
+
+const formatVerificationUser = user => {
+  const { _id, id, username, avatarUrl, verificationTypes } = formatPublicUserResponse(user);
+  return { _id, id, username, avatarUrl, verificationTypes };
+};
 const logger = require('../utils/logger');
 const {
   POPULAR_VERIFICATION_THRESHOLD,
@@ -334,7 +339,7 @@ exports.searchUsers = async (req, res, next) => {
       .lean();
 
     return res.json({
-      users: users.map((user) => formatUserResponse(user)),
+      users: users.map(formatVerificationUser),
     });
   } catch (error) {
     return next(error);
@@ -360,7 +365,7 @@ exports.updateNetworkVerification = async (req, res, next) => {
     const isVerified = (user.verifiedTypes || []).includes('network');
     const shouldVerify = action === 'grant';
     if (isVerified === shouldVerify) {
-      return res.json({ user: formatUserResponse(user), unchanged: true });
+      return res.json({ user: formatVerificationUser(user), unchanged: true });
     }
 
     const update = {
@@ -385,7 +390,7 @@ exports.updateNetworkVerification = async (req, res, next) => {
       update,
       { returnDocument: 'after', runValidators: true }
     );
-    return res.json({ user: formatUserResponse(updatedUser) });
+    return res.json({ user: formatVerificationUser(updatedUser) });
   } catch (error) {
     return next(error);
   }

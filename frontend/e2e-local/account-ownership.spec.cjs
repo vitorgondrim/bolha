@@ -1,0 +1,34 @@
+const { test, readTestCode } = require('./isolatedTest.cjs');
+const { expect } = require('@playwright/test');
+const api = `http://127.0.0.1:${process.env.BOLHA_E2E_API_PORT || 5290}/api`;
+
+test('cadastro exige código, retorna ao destino e permite recuperação', async ({ page }) => {
+  const email = 'ownership@example.test';
+  await page.goto('/?mode=register&returnTo=%2Fprofile');
+  await page.getByLabel('Código de convite').fill('fixture-private-invite-code-only');
+  await page.locator('#username').fill('ownership_test');
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill('LocalPassword123');
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.getByLabel('Código de 6 dígitos')).toBeVisible();
+  await page.getByLabel('Código de 6 dígitos').fill(await readTestCode(email));
+  await page.getByLabel('Senha', { exact: true }).fill('LocalPassword123');
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page).toHaveURL(/\/profile/, { timeout: 15000 });
+  const logout = await page.request.post(api + '/auth/logout', { headers: { Origin: new URL(page.url()).origin } });
+  expect(logout.status()).toBe(200);
+  await page.evaluate(() => localStorage.removeItem('@Bolha:user'));
+  await page.goto('/?mode=login');
+  await page.getByRole('button', { name: 'Esqueci a senha' }).click();
+  await page.getByLabel('E-mail', { exact: true }).fill(email);
+  await page.getByRole('button', { name: 'Enviar código' }).click();
+  await expect(page.getByLabel('Código de 6 dígitos')).toBeVisible();
+  await page.getByLabel('Código de 6 dígitos').fill(await readTestCode(email));
+  await page.getByLabel('Nova senha').fill('NewLocalPassword123');
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByText('Senha atualizada. Entre com a nova senha.')).toBeVisible();
+  await page.locator('#identifier').fill(email);
+  await page.locator('#password').fill('NewLocalPassword123');
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/feed/, { timeout: 15000 });
+});

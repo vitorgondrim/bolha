@@ -1,6 +1,19 @@
 const mongoose = require('mongoose');
 const Bubble = require('../models/Bubble');
 const { ContentReport, REPORT_REASONS, REPORT_STATUSES } = require('../models/ContentReport');
+const { withLiveMutation } = require('../utils/bubbleLifecycle');
+
+async function reserveReport(bubbleId, liveOnly) {
+  const token = new mongoose.Types.ObjectId();
+  const query = { _id: bubbleId, purgeStartedAt: null };
+  const result = await Bubble.updateOne(liveOnly ? withLiveMutation(query) : query,
+    { $addToSet: { retentionHolds: token } }, { timestamps: false });
+  return result.matchedCount ? token : null;
+}
+
+async function releaseReport(bubbleId, token) {
+  if (token) await Bubble.updateOne({ _id: bubbleId }, { $pull: { retentionHolds: token } }, { timestamps: false });
+}
 
 const applyModerationAction = async (report, action, moderatorId) => {
   if (action === 'none') return true;
@@ -54,6 +67,7 @@ const applyModerationAction = async (report, action, moderatorId) => {
 };
 
 exports.createContentReport = async (req, res, next) => {
+  let hold;
   try {
     const { targetType = 'bubble', targetId, reason, details = '' } = req.body || {};
     if (!['bubble', 'comment'].includes(targetType)) {
@@ -69,6 +83,8 @@ exports.createContentReport = async (req, res, next) => {
       return res.status(422).json({ message: 'Comentário inválido.' });
     }
 
+    hold = await reserveReport(req.params.id, true);
+    if (!hold) return res.status(404).json({ message: 'Conteúdo não encontrado ou já expirou.' });
     const bubble = await Bubble.findById(req.params.id)
       .select('title content author isAnonymous expiresAt diedAt comments');
     if (!bubble || bubble.expiresAt <= new Date() || bubble.diedAt) {
@@ -114,6 +130,8 @@ exports.createContentReport = async (req, res, next) => {
     }
   } catch (error) {
     return next(error);
+  } finally {
+    await releaseReport(req.params.id, hold).catch(() => {});
   }
 };
 
@@ -131,6 +149,7 @@ exports.getContentReports = async (req, res, next) => {
       ContentReport.find(query)
         .populate('reporter', 'username')
         .populate('targetAuthor', 'username')
+        .populate('bubble', 'isAnonymous')
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -139,7 +158,17 @@ exports.getContentReports = async (req, res, next) => {
     ]);
 
     return res.json({
-      reports,
+      reports: reports.map(report => ({
+        _id: report._id, targetType: report.targetType, status: report.status,
+        reason: report.reason, moderationAction: report.moderationAction,
+        createdAt: report.createdAt, reporter: report.reporter
+          ? { username: report.reporter.username } : null,
+        ...(['pending', 'in_review'].includes(status) ? {
+          targetTitle: report.targetTitle, targetContent: report.targetContent, details: report.details,
+          targetAuthor: !report.bubble || report.bubble.isAnonymous
+            ? { username: 'Anônimo' } : report.targetAuthor ? { username: report.targetAuthor.username } : null,
+        } : {}),
+      })),
       page,
       total,
       totalPages: Math.ceil(total / limit),
@@ -149,7 +178,24 @@ exports.getContentReports = async (req, res, next) => {
   }
 };
 
+// Evidência restrita à equipe enquanto a denúncia estiver aberta.
+exports.getPendingReportEvidence = async (req, res, next) => {
+  try {
+    const report = await ContentReport.findOne({
+      _id: req.params.id, status: { $in: ['pending', 'in_review'] },
+    }).select('bubble targetType targetTitle targetContent').lean();
+    if (!report) return res.status(404).json({ message: 'Evidência indisponível.' });
+    const bubble = await Bubble.findById(report.bubble).select('mediaUrl mediaType').lean();
+    if (!bubble) return res.status(404).json({ message: 'Evidência indisponível.' });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ title: report.targetTitle, content: report.targetContent,
+      ...(report.targetType === 'bubble' ? { mediaUrl: bubble.mediaUrl, mediaType: bubble.mediaType } : {}) });
+  } catch (error) { return next(error); }
+};
+
 exports.updateContentReport = async (req, res, next) => {
+  let hold;
+  let bubbleId;
   try {
     const { status, reviewNote = '' } = req.body || {};
     if (!REPORT_STATUSES.includes(status)) {
@@ -161,6 +207,9 @@ exports.updateContentReport = async (req, res, next) => {
 
     const report = await ContentReport.findById(req.params.id);
     if (!report) return res.status(404).json({ message: 'Denúncia não encontrada.' });
+    bubbleId = report.bubble;
+    hold = await reserveReport(bubbleId, false);
+    if (!hold) return res.status(404).json({ message: 'Conteúdo já removido pela retenção.' });
 
     const action = req.body?.action ?? report.moderationAction;
     if (!['none', 'hide', 'restore'].includes(action)) {
@@ -185,8 +234,11 @@ exports.updateContentReport = async (req, res, next) => {
       { returnDocument: 'after', runValidators: true }
     );
 
-    return res.json({ success: true, report: updatedReport });
+    return res.json({ success: true, report: { _id: updatedReport._id, status: updatedReport.status,
+      moderationAction: updatedReport.moderationAction } });
   } catch (error) {
     return next(error);
+  } finally {
+    await releaseReport(bubbleId, hold).catch(() => {});
   }
 };

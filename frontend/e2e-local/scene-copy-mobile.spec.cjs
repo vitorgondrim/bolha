@@ -1,3 +1,4 @@
+const { registerFixture } = require('./isolatedTest.cjs');
 const { test, expireCommentCooldown } = require('./isolatedTest.cjs');
 const { expect } = require('@playwright/test');
 const path = require('node:path');
@@ -15,7 +16,7 @@ async function waitForComposerInView(page) {
 test('formulário principal e resposta continuam acessíveis no desktop', async ({ page }) => {
   const suffix = Date.now();
   const username = `cm${String(suffix).slice(-8)}`;
-  const registered = await page.request.post(api + '/auth/register', {
+  const registered = await registerFixture(page.request, api + '/auth/register', {
     headers: { Origin: web }, data: { username, email: `composer-${suffix}@example.test`, password: 'BolhaLocal123' },
   });
   expect(registered.status()).toBe(201);
@@ -118,7 +119,7 @@ test('formulário principal e resposta continuam acessíveis no desktop', async 
 for (const width of [390, 320]) {
   test(`prévia e ampliação do texto em ${width}px, com e sem imagem`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    const registered = await page.request.post(api + '/auth/register', {
+    const registered = await registerFixture(page.request, api + '/auth/register', {
       headers: { Origin: web },
       data: { username: `copy_${width}`, email: `copy-${width}@example.test`, password: 'BolhaLocal123' },
     });

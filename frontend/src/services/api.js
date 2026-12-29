@@ -28,7 +28,17 @@ const envApiBaseUrl = typeof import.meta.env.VITE_API_BASE_URL === 'string'
   ? import.meta.env.VITE_API_BASE_URL.trim()
   : '';
 
-const rawApiBaseUrl = envApiBaseUrl || (import.meta.env.DEV ? 'http://localhost:5000/api' : null);
+// Em desenvolvimento nunca encaminhe o login para uma API remota por engano.
+const localDevApi = (() => {
+  if (!import.meta.env.DEV || !envApiBaseUrl) return null;
+  try {
+    const url = new URL(envApiBaseUrl);
+    return ['localhost', '127.0.0.1'].includes(url.hostname) ? envApiBaseUrl : null;
+  } catch { return null; }
+})();
+const rawApiBaseUrl = import.meta.env.DEV
+  ? (localDevApi || 'http://localhost:5000/api')
+  : envApiBaseUrl || null;
 
 if (import.meta.env.PROD && !rawApiBaseUrl) {
   throw new Error(

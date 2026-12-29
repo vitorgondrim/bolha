@@ -42,4 +42,70 @@ async function expireCommentCooldown(bubbleId) {
   ));
 }
 
-module.exports = { test, expireCommentCooldown };
+async function seedProfileFixture(userId, fields) {
+  const { ObjectId } = require('../../backend/node_modules/mongoose').Types;
+  const allowed = ['totalBubblesCreated', 'totalSoprosGiven', 'timesLeaked', 'maxBubbleLifeMinutes', 'coverUrl', 'avatarUrl', 'bio', 'commonThemes'];
+  if (!ObjectId.isValid(userId) || Object.keys(fields).some(key => !allowed.includes(key))) throw new Error('Fixture inválida.');
+  const result = await withIsolatedDatabase(db => db.collection('users').updateOne({ _id: new ObjectId(userId) }, { $set: fields }));
+  if (result.matchedCount !== 1) throw new Error('Conta de teste não encontrada.');
+  return result;
+}
+
+async function expireProfileFixtureBubble(bubbleId, at = new Date(Date.now() - 1000)) {
+  const { ObjectId } = require('../../backend/node_modules/mongoose').Types;
+  return withIsolatedDatabase(db => db.collection('bubbles').updateOne({ _id: new ObjectId(bubbleId) },
+    { $set: { expiresAt: at } }));
+}
+
+// Simula um registro anterior à retirada da criação anônima, apenas no banco temporário.
+async function markLegacyAnonymousFixture(bubbleId) {
+  const { ObjectId } = require('../../backend/node_modules/mongoose').Types;
+  if (!ObjectId.isValid(bubbleId)) throw new Error('Bolha de teste inválida.');
+  const result = await withIsolatedDatabase(db => db.collection('bubbles').updateOne(
+    { _id: new ObjectId(bubbleId) }, { $set: { isAnonymous: true } }
+  ));
+  if (result.matchedCount !== 1) throw new Error('Bolha de teste não encontrada.');
+}
+
+async function grantNoteModerationFixture(userId, role = 'moderator', allowed = true) {
+  const { ObjectId } = require('../../backend/node_modules/mongoose').Types;
+  if (!ObjectId.isValid(userId) || !['moderator', 'admin'].includes(role)) throw new Error('Fixture inválida.');
+  const result = await withIsolatedDatabase(db => db.collection('users').updateOne(
+    { _id: new ObjectId(userId) }, { $set: { role, recadosModerationAllowed: allowed === true } }
+  ));
+  if (result.matchedCount !== 1) throw new Error('Conta de teste não encontrada.');
+}
+
+async function noteAuditCountFixture(reportId) {
+  const { ObjectId } = require('../../backend/node_modules/mongoose').Types;
+  if (!ObjectId.isValid(reportId)) throw new Error('Denúncia de teste inválida.');
+  return withIsolatedDatabase(db => db.collection('profilenoteaudits').countDocuments({ report: new ObjectId(reportId) }));
+}
+
+async function readTestCode(email) {
+  return withIsolatedDatabase(async db => {
+    const mail = await db.collection('_test_mail').findOne({ _id: email });
+    if (!mail) throw new Error('Código de teste não encontrado.');
+    return mail.code;
+  });
+}
+
+async function allowFixtureResend(email) {
+  return withIsolatedDatabase(db => db.collection('emailverifications').updateOne(
+    { email }, { $set: { resendAfter: new Date(0) } }
+  ));
+}
+
+async function registerFixture(client, url, options) {
+  const headers = { Origin: `http://127.0.0.1:${process.env.BOLHA_E2E_WEB_PORT || 5291}`, ...options.headers };
+  const inviteCode = 'fixture-private-invite-code-only';
+  const response = await client.post(url, { ...options, headers, data: { ...options.data, inviteCode } });
+  if (response.status() !== 202) return response;
+  const { email, password } = options.data;
+  const code = await readTestCode(email);
+  return client.post(url.replace('/auth/register', '/auth/confirm-email'), {
+    headers, data: { email, password, code, inviteCode },
+  });
+}
+
+module.exports = { test, expireCommentCooldown, seedProfileFixture, expireProfileFixtureBubble, markLegacyAnonymousFixture, readTestCode, registerFixture, allowFixtureResend, grantNoteModerationFixture, noteAuditCountFixture };

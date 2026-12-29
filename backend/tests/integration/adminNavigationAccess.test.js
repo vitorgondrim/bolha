@@ -7,7 +7,7 @@ const mongoose = require('mongoose');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const request = require('supertest');
-const jwt = require('jsonwebtoken');
+const { createTestSession } = require('../setup');
 const User = require('../../src/models/User');
 const moderationRoutes = require('../../src/routes/moderationRoutes');
 
@@ -20,11 +20,11 @@ beforeAll(async () => {
   mongo = await MongoMemoryServer.create({ instance: { dbName: 'bolha_test' } });
   await mongoose.connect(mongo.getUri('bolha_test'));
   const [user, admin] = await User.create([
-    { username: 'nav_user', email: 'nav-user@example.test', password: 'LocalTest123!' },
-    { username: 'nav_admin', email: 'nav-admin@example.test', password: 'LocalTest123!', role: 'admin' },
+    { username: 'nav_user', email: 'nav-user@example.test', password: 'LocalTest123!', emailVerifiedAt: new Date() },
+    { username: 'nav_admin', email: 'nav-admin@example.test', password: 'LocalTest123!', role: 'admin', emailVerifiedAt: new Date() },
   ]);
-  userToken = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
-  adminToken = jwt.sign({ id: admin._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  userToken = await createTestSession(user);
+  adminToken = await createTestSession(admin);
   app = express();
   app.use(express.json(), cookieParser());
   app.use('/api/moderation', moderationRoutes);
