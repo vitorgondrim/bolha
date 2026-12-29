@@ -10,6 +10,7 @@ const oauthMessages = {
   invite_required: 'Para criar uma conta, informe o convite recebido.',
   google_account_collision: 'Este e-mail já pertence a uma conta. Entre pelo método original ou recupere o acesso pelo e-mail.',
   account_review_required: 'Esta conta precisa de revisão pelo suporte antes de entrar.',
+  google_auth_retry: 'A conta mudou durante o acesso. Tente entrar com Google novamente.',
 };
 
 export default function Home() {

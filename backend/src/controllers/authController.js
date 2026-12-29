@@ -559,11 +559,23 @@ exports.googleCallback = async (req, res, next) => {
       return res.redirect(`${frontendUrl}/login?error=google_account_collision`);
     }
     if (user && !user.emailVerifiedAt) {
-      if ((user.role ?? 'user') !== 'user') return res.redirect(`${frontendUrl}/login?error=account_review_required`);
-      user = await User.findOneAndUpdate({ _id: user._id, googleId, authProvider: 'google',
-        role: { $in: ['user', null] }, password: { $in: [null, ''] } },
-      { $set: { emailVerifiedAt: new Date() }, $inc: { authVersion: 1 } }, { returnDocument: 'after' });
-      if (!user) return res.redirect(`${frontendUrl}/login?error=account_review_required`);
+      const role = user.role ?? 'user';
+      // A legacy Google-only account may already have an authorized role.
+      // Never infer that role or link by email; privileged accounts also need
+      // the verified provider email to match the existing subject-bound account.
+      if (!['user', 'moderator', 'admin'].includes(role)
+        || (role !== 'user' && normalizeEmail(user.email) !== email)) {
+        return res.redirect(`${frontendUrl}/login?error=account_review_required`);
+      }
+      const version = user.authVersion ?? 0;
+      user = await User.findOneAndUpdate({
+        _id: user._id, googleId, authProvider: 'google', email: user.email,
+        role: role === 'user' ? { $in: ['user', null] } : role,
+        password: { $in: [null, ''] }, emailVerifiedAt: null,
+        authVersion: version === 0 ? { $in: [0, null] } : version,
+      }, { $set: { emailVerifiedAt: new Date(), authVersion: version + 1 } }, { returnDocument: 'after' });
+      // A concurrent change is not evidence that support must review the account.
+      if (!user) return res.redirect(`${frontendUrl}/login?error=google_auth_retry`);
       await revokeAccountSessions(req, user._id);
     }
     if (!user) {
